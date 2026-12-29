@@ -175,6 +175,7 @@ service cloud.firestore {
         'serialNumber',
         'uid',
         'studentName',
+        'challengeId',
         'challengeTitle',
         'domain',
         'score',
@@ -183,14 +184,18 @@ service cloud.firestore {
         'enclaveProvider',
         'codeHashSha256',
         'telemetryHashSha256',
+        'explanationHashSha256',
         'attestationQuote',
         'signatureHex',
         'publicKeyPem',
-        'issuedAt'
+        'issuedAt',
+        'processMilestones',
+        'pasteEvents'
       ])
       && data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 40 && data.serialNumber.matches('^SC-[0-9]{4}-[0-9]{4,8}$')
       && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
       && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+      && (!('challengeId' in data) || (data.challengeId is string && data.challengeId.size() >= 1 && data.challengeId.size() <= 128 && data.challengeId.matches('^[a-zA-Z0-9_\\-]+$')))
       && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 140
       && data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 80
       && data.score is number && data.score >= 0 && data.score <= 100
@@ -199,10 +204,13 @@ service cloud.firestore {
       && data.enclaveProvider is string && data.enclaveProvider.size() >= 1 && data.enclaveProvider.size() <= 120
       && data.codeHashSha256 is string && data.codeHashSha256.size() == 64 && data.codeHashSha256.matches('^[a-f0-9]{64}$')
       && data.telemetryHashSha256 is string && data.telemetryHashSha256.size() == 64 && data.telemetryHashSha256.matches('^[a-f0-9]{64}$')
+      && (!('explanationHashSha256' in data) || (data.explanationHashSha256 is string && data.explanationHashSha256.size() == 64 && data.explanationHashSha256.matches('^[a-f0-9]{64}$')))
       && data.attestationQuote is string && data.attestationQuote.size() >= 1 && data.attestationQuote.size() <= 4096
       && data.signatureHex is string && data.signatureHex.size() >= 1 && data.signatureHex.size() <= 1024 && data.signatureHex.matches('^[a-f0-9]+$')
       && data.publicKeyPem is string && data.publicKeyPem.size() >= 1 && data.publicKeyPem.size() <= 2048
-      && data.issuedAt is string && data.issuedAt.size() >= 1 && data.issuedAt.size() <= 64;
+      && data.issuedAt is string && data.issuedAt.size() >= 1 && data.issuedAt.size() <= 64
+      && (!('processMilestones' in data) || (data.processMilestones is list && data.processMilestones.size() <= 50 && (data.processMilestones.size() == 0 || data.processMilestones[0] is map)))
+      && (!('pasteEvents' in data) || (data.pasteEvents is int && data.pasteEvents >= 0 && data.pasteEvents <= 10000));
     }
 
     function isValidOpportunity(data) {

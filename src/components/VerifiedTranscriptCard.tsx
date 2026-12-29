@@ -77,6 +77,7 @@ export function VerifiedTranscriptCard({
           </dt>
           <dd className="font-mono text-base font-semibold text-[#181817] mt-1 tabular-nums">
             {receipt.scoreBreakdown.correctness}
+            <span className="text-[11px] font-normal text-[#5C5852]">/50</span>
           </dd>
         </div>
         <div className="px-2">
@@ -85,6 +86,7 @@ export function VerifiedTranscriptCard({
           </dt>
           <dd className="font-mono text-base font-semibold text-[#181817] mt-1 tabular-nums">
             {receipt.scoreBreakdown.processIntegrity}
+            <span className="text-[11px] font-normal text-[#5C5852]">/25</span>
           </dd>
         </div>
         <div className="px-2">
@@ -93,6 +95,7 @@ export function VerifiedTranscriptCard({
           </dt>
           <dd className="font-mono text-base font-semibold text-[#181817] mt-1 tabular-nums">
             {receipt.scoreBreakdown.reasoning}
+            <span className="text-[11px] font-normal text-[#5C5852]">/25</span>
           </dd>
         </div>
       </dl>
@@ -123,9 +126,9 @@ export function VerifiedTranscriptCard({
         </div>
         <div className="flex items-center justify-between gap-3">
           <span className="font-mono uppercase tracking-[0.08em] text-[#5C5852] shrink-0">
-            Enclave Node
+            Signer
           </span>
-          <span className="font-mono text-[#181817] truncate">
+          <span className="font-mono text-[#181817] truncate" title={receipt.enclaveProvider}>
             {receipt.enclaveProvider}
           </span>
         </div>
@@ -142,14 +145,14 @@ export function VerifiedTranscriptCard({
       {/* Bottom meta row */}
       <div className="mt-5 pt-3.5 border-t border-[#D6D1C7] flex items-center justify-between gap-3 text-[11px]">
         <span className="font-mono text-[#5C5852]">
-          {source === 'firestore' ? 'Source: Live Firestore' : 'Source: Seed Preview'}
+          {source === 'firestore' ? 'Source: Live Firestore' : 'Source: Signed Specimen'}
         </span>
         {showVerifyLink && (
           <Link
-            to={`/verify?id=${encodeURIComponent(receipt.serialNumber)}`}
+            to={`/receipt/${encodeURIComponent(receipt.serialNumber)}`}
             className="font-medium text-[#1F513B] underline underline-offset-4 hover:text-[#181817] transition-colors whitespace-nowrap"
           >
-            Inspect Receipt Record
+            Open Transcript
           </Link>
         )}
       </div>

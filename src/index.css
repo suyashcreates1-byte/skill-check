@@ -100,3 +100,28 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  body::before {
+    display: none !important;
+  }
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+  }
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .transcript-sheet {
+    box-shadow: none !important;
+    border: 1px solid #181817 !important;
+    background: #ffffff !important;
+    page-break-inside: avoid;
+  }
+}

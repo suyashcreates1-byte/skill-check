@@ -123,27 +123,68 @@ export const SEED_DEMO_RECEIPT: SkillReceipt = {
   serialNumber: DEMO_RECEIPT_ID,
   uid: 'demo-seed-aarav',
   studentName: 'Aarav Sharma',
+  challengeId: 'challenge-campus-queue',
   challengeTitle: 'Fix Race Condition in Campus Queue Hook',
   domain: 'Frontend Debugging',
   score: 94,
   scoreBreakdown: {
-    correctness: 96,
-    processIntegrity: 93,
-    reasoning: 92,
+    correctness: 48,
+    processIntegrity: 23,
+    reasoning: 23,
   },
-  attestationMode: 'INTEL_TDX_ENCLAVE',
-  enclaveProvider: 'Intel TDX Confidential Node · SGX DCAP v4',
+  attestationMode: 'LOCAL_CRYPTO_SANDBOX',
+  enclaveProvider:
+    'SkillCheck ECDSA P-256 Sandbox Signer (Live Intel TDX activates via TEE_API_KEY)',
   codeHashSha256: '4f9c2d1e8b7a6053c4e291f0a8d7b6c5e4f3a29182736455a1b2c3d4e5f60718',
   telemetryHashSha256: '8a1b7c3d5e9f02468ace13579bdf24680123456789abcdeffedcba9876543210',
+  explanationHashSha256: 'c2e4a680f1d3b5972468ace013579bdf112233445566778899aabbccddeeff00',
   attestationQuote:
-    'TDX-QUOTE-V4:eyJtcg=="4f9c2d1e8b7a6053c4e291f0a8d7b6c5","rtmr0":"c91d4a8e22f0","tcb":"UP_TO_DATE","mode":"zero-retention"}',
+    'SANDBOX-ECDSA-P256-QUOTE:pending_server_signature_hydration',
   signatureHex:
-    '3045022100d4f92a7b1c8e5034912ab6f0e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b02207a6b5c4d3e2f1a098877665544332211ffeeddccbbaa99887766554433221100aa',
+    '00'.repeat(64),
   publicKeyPem: `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8qN9f3Lw2T1R7V5K4M2B8D6X0Z9C
 5H7J3P1Q8S4U6W2Y0A9E3G5I7K1M3O5Q==
 -----END PUBLIC KEY-----`,
   issuedAt: '2026-10-14T18:42:00Z',
+  pasteEvents: 0,
+  processMilestones: [
+    {
+      timestampSec: 0,
+      eventType: 'start',
+      testsPassed: 0,
+      totalTests: 3,
+      summary: 'Opened campus queue race condition lab',
+    },
+    {
+      timestampSec: 18,
+      eventType: 'test_run',
+      testsPassed: 1,
+      totalTests: 3,
+      summary: 'Reproduced stale out-of-order desk response (1/3 passing)',
+    },
+    {
+      timestampSec: 44,
+      eventType: 'edit',
+      testsPassed: 1,
+      totalTests: 3,
+      summary: 'Added monotonic activeRequestId guard before state update',
+    },
+    {
+      timestampSec: 63,
+      eventType: 'test_run',
+      testsPassed: 3,
+      totalTests: 3,
+      summary: 'Verified all async race condition assertions (3/3 passing)',
+    },
+    {
+      timestampSec: 79,
+      eventType: 'submit',
+      testsPassed: 3,
+      totalTests: 3,
+      summary: 'Sealed source hash, trace hash, and explanation for signing',
+    },
+  ],
 };
 
 export const SEED_OPPORTUNITIES: CommunityOpportunity[] = [

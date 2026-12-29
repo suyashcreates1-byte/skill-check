@@ -195,11 +195,24 @@ export async function fetchUserSubmissions(uid: string): Promise<Submission[]> {
   }
 }
 
+export async function fetchDemoReceiptFromServer(): Promise<SkillReceipt | null> {
+  try {
+    const res = await fetch('/api/tee/demo-receipt');
+    if (!res.ok) return null;
+    const data = (await res.json()) as { receipt?: SkillReceipt };
+    return data.receipt || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function createReceipt(receipt: Omit<SkillReceipt, 'id'>): Promise<string> {
   const receiptId = receipt.serialNumber;
   const path = `receipts/${receiptId}`;
+  const cleanReceipt = { ...receipt } as Record<string, unknown>;
+  delete cleanReceipt.id;
   try {
-    await setDoc(doc(db, 'receipts', receiptId), receipt);
+    await setDoc(doc(db, 'receipts', receiptId), cleanReceipt);
     return receiptId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);

@@ -13,6 +13,7 @@ import { DEMO_RECEIPT_ID, SEED_DEMO_RECEIPT } from '../data/seedData';
 import { auth, db, googleProvider, testConnection } from '../lib/firebase';
 import {
   fetchChallenges,
+  fetchDemoReceiptFromServer,
   fetchOpportunities,
   fetchReceiptById,
   seedInitialDataIfEmpty,
@@ -29,6 +30,7 @@ import type {
 
 const JUDGE_STORAGE_KEY = 'skillcheck_judge_preview_v1';
 const LOCAL_SUBMISSIONS_KEY = 'skillcheck_local_submissions_v1';
+const LOCAL_RECEIPTS_KEY = 'skillcheck_local_receipts_v1';
 
 const DEFAULT_JUDGE_PROFILE: JudgePreviewProfile = {
   uid: 'judge-preview-aarav',
@@ -51,6 +53,17 @@ function loadStoredLocalSubmissions(): LocalSubmissionRecord[] {
   }
 }
 
+function loadStoredLocalReceipts(): SkillReceipt[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_RECEIPTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SkillReceipt[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface SessionContextValue {
   authReady: boolean;
   user: User | null;
@@ -67,6 +80,7 @@ interface SessionContextValue {
   demoReceiptSource: 'firestore' | 'preview';
   receiptChallengeTitles: string[];
   localSubmissions: LocalSubmissionRecord[];
+  localReceipts: SkillReceipt[];
   catalogLoading: boolean;
   seeding: boolean;
   signInWithGoogle: () => Promise<void>;
@@ -74,6 +88,8 @@ interface SessionContextValue {
   activateJudgeMode: () => void;
   exitJudgeMode: () => void;
   addLocalSubmission: (record: LocalSubmissionRecord) => void;
+  addLocalReceipt: (receipt: SkillReceipt) => void;
+  findLocalReceipt: (serialNumber: string) => SkillReceipt | null;
   refreshCatalogs: () => Promise<void>;
   clearAuthError: () => void;
 }
@@ -94,6 +110,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [localSubmissions, setLocalSubmissions] = useState<LocalSubmissionRecord[]>(
     loadStoredLocalSubmissions
   );
+  const [localReceipts, setLocalReceipts] = useState<SkillReceipt[]>(loadStoredLocalReceipts);
   const [receiptChallengeTitles, setReceiptChallengeTitles] = useState<string[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
   const [firebaseStatus, setFirebaseStatus] = useState<
@@ -127,18 +144,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshCatalogs = useCallback(async () => {
     setCatalogLoading(true);
     try {
-      const [challengeRes, oppRes, receiptRes] = await Promise.all([
+      const [challengeRes, oppRes, signedDemo, firestoreDemo] = await Promise.all([
         fetchChallenges(),
         fetchOpportunities(),
+        fetchDemoReceiptFromServer(),
         fetchReceiptById(DEMO_RECEIPT_ID),
       ]);
       setChallenges(challengeRes.items);
       setChallengesSource(challengeRes.source);
       setOpportunities(oppRes.items);
       setOpportunitiesSource(oppRes.source);
-      if (receiptRes.receipt) {
-        setDemoReceipt(receiptRes.receipt);
-        setDemoReceiptSource(receiptRes.source === 'firestore' ? 'firestore' : 'preview');
+      if (signedDemo) {
+        setDemoReceipt(signedDemo);
+        setDemoReceiptSource(firestoreDemo.source === 'firestore' ? 'firestore' : 'preview');
+      } else if (firestoreDemo.receipt) {
+        setDemoReceipt(firestoreDemo.receipt);
+        setDemoReceiptSource(firestoreDemo.source === 'firestore' ? 'firestore' : 'preview');
       }
     } finally {
       setCatalogLoading(false);
@@ -254,6 +275,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const addLocalReceipt = useCallback((receipt: SkillReceipt) => {
+    setLocalReceipts((prev) => {
+      const next = [
+        receipt,
+        ...prev.filter((r) => r.serialNumber !== receipt.serialNumber),
+      ].slice(0, 25);
+      try {
+        localStorage.setItem(LOCAL_RECEIPTS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    setReceiptChallengeTitles((prev) =>
+      prev.includes(receipt.challengeTitle) ? prev : [...prev, receipt.challengeTitle]
+    );
+  }, []);
+
+  const findLocalReceipt = useCallback(
+    (serialNumber: string): SkillReceipt | null => {
+      const clean = serialNumber.trim();
+      return localReceipts.find((r) => r.serialNumber === clean) || null;
+    },
+    [localReceipts]
+  );
+
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const value = useMemo<SessionContextValue>(
@@ -273,6 +320,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       demoReceiptSource,
       receiptChallengeTitles,
       localSubmissions,
+      localReceipts,
       catalogLoading,
       seeding,
       signInWithGoogle,
@@ -280,6 +328,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       activateJudgeMode,
       exitJudgeMode,
       addLocalSubmission,
+      addLocalReceipt,
+      findLocalReceipt,
       refreshCatalogs,
       clearAuthError,
     }),
@@ -298,6 +348,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       demoReceiptSource,
       receiptChallengeTitles,
       localSubmissions,
+      localReceipts,
       catalogLoading,
       seeding,
       signInWithGoogle,
@@ -305,6 +356,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       activateJudgeMode,
       exitJudgeMode,
       addLocalSubmission,
+      addLocalReceipt,
+      findLocalReceipt,
       refreshCatalogs,
       clearAuthError,
     ]

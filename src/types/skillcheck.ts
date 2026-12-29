@@ -93,6 +93,7 @@ export interface SkillReceipt {
   serialNumber: string;
   uid: string;
   studentName: string;
+  challengeId: string;
   challengeTitle: string;
   domain: string;
   score: number;
@@ -101,10 +102,13 @@ export interface SkillReceipt {
   enclaveProvider: string;
   codeHashSha256: string;
   telemetryHashSha256: string;
+  explanationHashSha256: string;
   attestationQuote: string;
   signatureHex: string;
   publicKeyPem: string;
   issuedAt: string;
+  processMilestones?: TelemetryMilestone[];
+  pasteEvents?: number;
 }
 
 export interface CommunityOpportunity {
@@ -133,6 +137,8 @@ export interface TeeEvaluateRequest {
   challengeId: string;
   challengeTitle: string;
   domain: string;
+  studentName: string;
+  uid?: string;
   finalCode: string;
   explanationText: string;
   testSummary: {
@@ -143,18 +149,14 @@ export interface TeeEvaluateRequest {
 }
 
 export interface TeeEvaluateResponse {
-  status: string;
-  challengeId: string;
-  challengeTitle?: string;
-  domain?: string;
-  receivedAt: string;
-  attestationMode: AttestationMode;
-  testSummary?: {
-    passed: number;
-    total: number;
+  receipt: SkillReceipt;
+  canonicalPayload: string;
+  gradingNotes: {
+    correctness: string;
+    processIntegrity: string;
+    reasoning: string;
   };
-  estimatedScore?: number;
-  note: string;
+  sourceRetained: false;
 }
 
 export interface LocalSubmissionRecord {
@@ -172,6 +174,6 @@ export interface LocalSubmissionRecord {
   score: number;
   status: SubmissionStatus;
   persistedTo: 'firestore' | 'local_preview';
-  backendResponse: TeeEvaluateResponse;
+  receiptSerialNumber?: string;
   submittedAt: string;
 }

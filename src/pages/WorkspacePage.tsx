@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { CodeEditor } from '../components/CodeEditor';
 import { useSession } from '../context/SessionContext';
 import { REFERENCE_FIXES, runChallengeTests, sha256Hex } from '../data/challengeRunner';
 import { useProcessTelemetry } from '../hooks/useProcessTelemetry';
-import { createSubmission } from '../services/firestoreService';
+import { createReceipt, createSubmission } from '../services/firestoreService';
 import type {
   ChallengeTestSummary,
   LocalSubmissionRecord,
@@ -28,16 +29,19 @@ function countSentences(text: string) {
 }
 
 export function WorkspacePage() {
+  const navigate = useNavigate();
   const {
     challenges,
     challengesSource,
     catalogLoading,
     user,
+    profile,
     judgeProfile,
     demoReceipt,
     receiptChallengeTitles,
     localSubmissions,
     addLocalSubmission,
+    addLocalReceipt,
   } = useSession();
 
   const [selectedId, setSelectedId] = useState<string>('');
@@ -48,13 +52,10 @@ export function WorkspacePage() {
 
   const [sealStage, setSealStage] = useState<SealStage>('idle');
   const [sealError, setSealError] = useState<string | null>(null);
-  const [lastSubmission, setLastSubmission] = useState<LocalSubmissionRecord | null>(null);
-  const [payloadDrawerOpen, setPayloadDrawerOpen] = useState(false);
 
   const initializedChallengeRef = useRef<string | null>(null);
 
   const telemetry = useProcessTelemetry();
-
   const { reset: resetTelemetry } = telemetry;
 
   const selectedChallenge = useMemo(
@@ -62,7 +63,6 @@ export function WorkspacePage() {
     [challenges, selectedId]
   );
 
-  // Initialize or reset workbench cleanly whenever active challenge changes
   useEffect(() => {
     if (!selectedChallenge) return;
     if (initializedChallengeRef.current === selectedChallenge.id) return;
@@ -73,8 +73,6 @@ export function WorkspacePage() {
     setTestSummary(null);
     setSealStage('idle');
     setSealError(null);
-    setLastSubmission(null);
-    setPayloadDrawerOpen(false);
     resetTelemetry(selectedChallenge.testCases.length || 3);
   }, [selectedChallenge, resetTelemetry]);
 
@@ -106,7 +104,7 @@ export function WorkspacePage() {
     setTestSummary(null);
     setSealStage('idle');
     setSealError(null);
-    telemetry.reset(selectedChallenge.testCases.length || 3);
+    resetTelemetry(selectedChallenge.testCases.length || 3);
   };
 
   const handleRunTests = async () => {
@@ -154,23 +152,24 @@ export function WorkspacePage() {
   const handleSealAndGrade = async () => {
     if (!selectedChallenge || !canSubmit) return;
     setSealError(null);
-    setPayloadDrawerOpen(false);
 
     const passed = testSummary?.passed ?? 0;
     const total = testSummary?.total ?? (selectedChallenge.testCases.length || 3);
+    const studentName =
+      profile?.displayName || user?.displayName || judgeProfile?.displayName || 'Anonymous Student';
+    const activeUid = user?.uid || judgeProfile?.uid || 'judge-preview-aarav';
 
     try {
-      // 01 Hashing code & telemetry (SHA-256)
+      // 01 Hashing code & telemetry locally for preview commitment
       setSealStage('hashing');
       const finalMilestones = telemetry.recordSubmit(passed, total);
       const telemetrySnapshot = telemetry.getTelemetrySnapshot(finalMilestones);
-
-      const [codeHashSha256, telemetryHashSha256] = await Promise.all([
+      const [localCodeHash, localTelemetryHash] = await Promise.all([
         sha256Hex(code),
         sha256Hex(JSON.stringify(telemetrySnapshot)),
       ]);
 
-      // 02 Sending to /api/tee/evaluate
+      // 02 Grading & signing inside /api/tee/evaluate
       setSealStage('evaluating');
       const response = await fetch('/api/tee/evaluate', {
         method: 'POST',
@@ -179,6 +178,8 @@ export function WorkspacePage() {
           challengeId: selectedChallenge.id,
           challengeTitle: selectedChallenge.title,
           domain: selectedChallenge.domain,
+          studentName,
+          uid: activeUid,
           finalCode: code,
           explanationText: explanationTrimmed,
           testSummary: { passed, total },
@@ -191,29 +192,33 @@ export function WorkspacePage() {
         throw new Error(errBody?.error || `Evaluation endpoint returned HTTP ${response.status}`);
       }
 
-      const backendData = (await response.json()) as TeeEvaluateResponse;
-      const computedScore =
-        typeof backendData.estimatedScore === 'number'
-          ? backendData.estimatedScore
-          : Math.round((passed / Math.max(1, total)) * 100);
+      const data = (await response.json()) as TeeEvaluateResponse;
+      const mintedReceipt = data.receipt;
 
-      // 03 Recording submission (Firestore if signed in, local session otherwise)
+      // 03 Persist receipt + submission
       setSealStage('recording');
       let persistedTo: 'firestore' | 'local_preview' = 'local_preview';
       let recordId = `local-${Date.now()}`;
 
+      addLocalReceipt(mintedReceipt);
+
       if (user) {
-        recordId = await createSubmission({
-          uid: user.uid,
-          challengeId: selectedChallenge.id,
-          challengeTitle: selectedChallenge.title,
-          finalCode: code,
-          explanationText: explanationTrimmed,
-          telemetry: telemetrySnapshot,
-          score: computedScore,
-          status: 'evaluated',
-        });
-        persistedTo = 'firestore';
+        try {
+          await createReceipt({ ...mintedReceipt, uid: user.uid });
+          recordId = await createSubmission({
+            uid: user.uid,
+            challengeId: selectedChallenge.id,
+            challengeTitle: selectedChallenge.title,
+            finalCode: code,
+            explanationText: explanationTrimmed,
+            telemetry: telemetrySnapshot,
+            score: mintedReceipt.score,
+            status: 'attested',
+          });
+          persistedTo = 'firestore';
+        } catch (persistErr) {
+          console.warn('Could not persist to Firestore, keeping receipt locally:', persistErr);
+        }
       }
 
       const record: LocalSubmissionRecord = {
@@ -225,19 +230,19 @@ export function WorkspacePage() {
         explanationText: explanationTrimmed,
         testSummary: { passed, total },
         telemetry: telemetrySnapshot,
-        codeHashSha256,
-        telemetryHashSha256,
+        codeHashSha256: mintedReceipt.codeHashSha256 || localCodeHash,
+        telemetryHashSha256: mintedReceipt.telemetryHashSha256 || localTelemetryHash,
         pastedChars: telemetry.pastedChars,
-        score: computedScore,
-        status: 'evaluated',
+        score: mintedReceipt.score,
+        status: 'attested',
         persistedTo,
-        backendResponse: backendData,
-        submittedAt: new Date().toISOString(),
+        receiptSerialNumber: mintedReceipt.serialNumber,
+        submittedAt: mintedReceipt.issuedAt,
       };
 
       addLocalSubmission(record);
-      setLastSubmission(record);
       setSealStage('done');
+      navigate(`/receipt/${encodeURIComponent(mintedReceipt.serialNumber)}`);
     } catch (err) {
       setSealStage('error');
       setSealError(
@@ -279,7 +284,7 @@ export function WorkspacePage() {
                   key={challenge.id}
                   type="button"
                   onClick={() => handleSelectChallenge(challenge.id)}
-                  className={`w-full text-left py-6 px-4 -mx-0 transition-colors cursor-pointer ${
+                  className={`w-full text-left py-6 px-4 transition-colors cursor-pointer ${
                     active ? 'bg-[#ECE8DF]' : 'hover:bg-[#ECE8DF]/50'
                   }`}
                 >
@@ -516,7 +521,7 @@ export function WorkspacePage() {
                     ? 'Run local unit tests at least once to unlock submission.'
                     : explanationTrimmed.length < 40
                       ? 'Add at least 40 characters explaining your fix to unlock submission.'
-                      : 'Ready to hash code, telemetry trace, and explanation.'}
+                      : 'Ready to hash, grade, and sign an immutable Skill Receipt.'}
                 </p>
 
                 <button
@@ -526,7 +531,7 @@ export function WorkspacePage() {
                   className="px-6 py-3 text-[13px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] hover:bg-[#AD3423] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   {sealStage === 'hashing' || sealStage === 'evaluating' || sealStage === 'recording'
-                    ? 'Sealing Submission…'
+                    ? 'Signing Skill Receipt…'
                     : 'Seal & Grade in TEE Enclave'}
                 </button>
               </div>
@@ -556,7 +561,7 @@ export function WorkspacePage() {
                               : 'text-[#1F513B]'
                       }
                     >
-                      02 Sending to /api/tee/evaluate
+                      02 Grading &amp; signing via /api/tee/evaluate (ECDSA P-256)
                       {sealStage === 'evaluating'
                         ? ' · in progress'
                         : sealStage === 'hashing'
@@ -574,13 +579,11 @@ export function WorkspacePage() {
                             : 'text-[#5C5852]'
                       }
                     >
-                      03 Recording submission
+                      03 Minting immutable Skill Receipt &amp; opening transcript
                       {sealStage === 'recording'
                         ? ' · in progress'
                         : sealStage === 'done'
-                          ? user
-                            ? ' · saved to Cloud Firestore'
-                            : ' · saved to local Judge Preview'
+                          ? ' · complete'
                           : ' · pending'}
                     </li>
                   </ol>
@@ -589,52 +592,6 @@ export function WorkspacePage() {
                     <p className="text-[12.5px] font-mono text-[#C83E2B] pt-2 border-t border-[#D6D1C7]">
                       {sealError}
                     </p>
-                  )}
-
-                  {sealStage === 'done' && lastSubmission && (
-                    <div className="pt-3 border-t border-[#D6D1C7] flex flex-wrap items-center justify-between gap-3">
-                      <div className="text-[13px] text-[#181817]">
-                        <span className="font-mono font-semibold text-[#1F513B] mr-2">
-                          SUBMITTED
-                        </span>
-                        {lastSubmission.testSummary.passed}/{lastSubmission.testSummary.total} tests passing · Preliminary score{' '}
-                        <span className="font-mono font-semibold tabular-nums">
-                          {lastSubmission.score}/100
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setPayloadDrawerOpen((prev) => !prev)}
-                        className="px-3.5 py-1.5 text-[12px] font-medium border border-[#181817] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:bg-[#ECE8DF] transition-colors cursor-pointer"
-                      >
-                        {payloadDrawerOpen ? 'Hide Evaluation Payload' : 'View Evaluation Payload'}
-                      </button>
-                    </div>
-                  )}
-
-                  {payloadDrawerOpen && lastSubmission && (
-                    <div className="mt-3 pt-3 border-t border-[#D6D1C7]">
-                      <p className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-[#5C5852] mb-2">
-                        Temporary Evaluation Payload (Step 3 replaces this with the signed Cryptographic Skill Transcript)
-                      </p>
-                      <pre className="p-3.5 bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] font-mono text-[11px] leading-[1.55] text-[#181817] overflow-x-auto max-h-[320px]">
-                        {JSON.stringify(
-                          {
-                            id: lastSubmission.id,
-                            persistedTo: lastSubmission.persistedTo,
-                            challengeId: lastSubmission.challengeId,
-                            testSummary: lastSubmission.testSummary,
-                            codeHashSha256: lastSubmission.codeHashSha256,
-                            telemetryHashSha256: lastSubmission.telemetryHashSha256,
-                            pastedChars: lastSubmission.pastedChars,
-                            telemetry: lastSubmission.telemetry,
-                            backendResponse: lastSubmission.backendResponse,
-                          },
-                          null,
-                          2
-                        )}
-                      </pre>
-                    </div>
                   )}
                 </div>
               )}

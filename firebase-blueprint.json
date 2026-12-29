@@ -161,6 +161,12 @@
           "minLength": 1,
           "maxLength": 120
         },
+        "challengeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "challengeTitle": {
           "type": "string",
           "minLength": 1,
@@ -198,6 +204,12 @@
           "maxLength": 64,
           "pattern": "^[a-f0-9]{64}$"
         },
+        "explanationHashSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
         "attestationQuote": {
           "type": "string",
           "minLength": 1,
@@ -218,6 +230,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "processMilestones": {
+          "type": "array",
+          "description": "Bounded checkpoint summary array for Process Playback Scrubber."
+        },
+        "pasteEvents": {
+          "type": "integer"
         }
       },
       "required": [

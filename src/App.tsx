@@ -4,6 +4,7 @@ import { Layout } from './components/Layout';
 import { SessionProvider } from './context/SessionContext';
 import { CampusMatchPage } from './pages/CampusMatchPage';
 import { LandingPage } from './pages/LandingPage';
+import { ReceiptPage } from './pages/ReceiptPage';
 import { RoiPage } from './pages/RoiPage';
 import { VerifyPage } from './pages/VerifyPage';
 import { WorkspacePage } from './pages/WorkspacePage';
@@ -17,6 +18,7 @@ export default function App() {
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/workspace" element={<WorkspacePage />} />
+              <Route path="/receipt/:id" element={<ReceiptPage />} />
               <Route path="/verify" element={<VerifyPage />} />
               <Route path="/campus-match" element={<CampusMatchPage />} />
               <Route path="/roi" element={<RoiPage />} />
