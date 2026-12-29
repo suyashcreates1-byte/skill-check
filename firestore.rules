@@ -1,0 +1,333 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Entity validators synced verbatim with firebase-blueprint.json
+    function isValidUser(data) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'photoURL',
+        'role',
+        'division',
+        'institution',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'photoURL',
+        'role',
+        'division',
+        'institution',
+        'createdAt'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == request.auth.uid
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+      && data.photoURL is string && data.photoURL.size() <= 512
+      && data.role in ['student', 'club_lead']
+      && data.division in ['high_school', 'college_plus']
+      && data.institution is string && data.institution.size() <= 140
+      && data.createdAt is timestamp;
+    }
+
+    function isValidChallenge(data) {
+      return data.keys().hasAll([
+        'slug',
+        'title',
+        'domain',
+        'difficulty',
+        'estimatedMinutes',
+        'brokenDescription',
+        'starterCode',
+        'testCases'
+      ])
+      && data.keys().hasOnly([
+        'slug',
+        'title',
+        'domain',
+        'difficulty',
+        'estimatedMinutes',
+        'brokenDescription',
+        'starterCode',
+        'testCases'
+      ])
+      && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+      && data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 80
+      && data.difficulty in ['Foundational', 'Intermediate', 'Advanced']
+      && data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 60
+      && data.brokenDescription is string && data.brokenDescription.size() >= 1 && data.brokenDescription.size() <= 1500
+      && data.starterCode is string && data.starterCode.size() >= 1 && data.starterCode.size() <= 12000
+      && data.testCases is list && data.testCases.size() >= 1 && data.testCases.size() <= 10
+      && data.testCases[0] is map;
+    }
+
+    function isValidTelemetry(t) {
+      return t is map
+      && t.keys().hasAll(['editCount', 'pasteEvents', 'testRuns', 'elapsedSeconds', 'milestones'])
+      && t.keys().hasOnly(['editCount', 'pasteEvents', 'testRuns', 'elapsedSeconds', 'milestones'])
+      && t.editCount is int && t.editCount >= 0 && t.editCount <= 100000
+      && t.pasteEvents is int && t.pasteEvents >= 0 && t.pasteEvents <= 10000
+      && t.testRuns is int && t.testRuns >= 0 && t.testRuns <= 10000
+      && t.elapsedSeconds is int && t.elapsedSeconds >= 0 && t.elapsedSeconds <= 86400
+      && t.milestones is list && t.milestones.size() <= 50
+      && (t.milestones.size() == 0 || t.milestones[0] is map);
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+        'uid',
+        'challengeId',
+        'challengeTitle',
+        'finalCode',
+        'explanationText',
+        'telemetry',
+        'score',
+        'status',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'challengeId',
+        'challengeTitle',
+        'finalCode',
+        'explanationText',
+        'telemetry',
+        'score',
+        'status',
+        'createdAt'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == request.auth.uid
+      && data.challengeId is string && data.challengeId.size() >= 1 && data.challengeId.size() <= 128 && data.challengeId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 140
+      && data.finalCode is string && data.finalCode.size() >= 1 && data.finalCode.size() <= 20000
+      && data.explanationText is string && data.explanationText.size() <= 4000
+      && isValidTelemetry(data.telemetry)
+      && data.score is number && data.score >= 0 && data.score <= 100
+      && data.status in ['draft', 'evaluated', 'attested']
+      && data.createdAt is timestamp;
+    }
+
+    function isValidScoreBreakdown(sb) {
+      return sb is map
+      && sb.keys().hasAll(['correctness', 'processIntegrity', 'reasoning'])
+      && sb.keys().hasOnly(['correctness', 'processIntegrity', 'reasoning'])
+      && sb.correctness is number && sb.correctness >= 0 && sb.correctness <= 100
+      && sb.processIntegrity is number && sb.processIntegrity >= 0 && sb.processIntegrity <= 100
+      && sb.reasoning is number && sb.reasoning >= 0 && sb.reasoning <= 100;
+    }
+
+    function isValidReceipt(data) {
+      return data.keys().hasAll([
+        'serialNumber',
+        'uid',
+        'studentName',
+        'challengeTitle',
+        'domain',
+        'score',
+        'scoreBreakdown',
+        'attestationMode',
+        'enclaveProvider',
+        'codeHashSha256',
+        'telemetryHashSha256',
+        'attestationQuote',
+        'signatureHex',
+        'publicKeyPem',
+        'issuedAt'
+      ])
+      && data.keys().hasOnly([
+        'serialNumber',
+        'uid',
+        'studentName',
+        'challengeTitle',
+        'domain',
+        'score',
+        'scoreBreakdown',
+        'attestationMode',
+        'enclaveProvider',
+        'codeHashSha256',
+        'telemetryHashSha256',
+        'attestationQuote',
+        'signatureHex',
+        'publicKeyPem',
+        'issuedAt'
+      ])
+      && data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 40 && data.serialNumber.matches('^SC-[0-9]{4}-[0-9]{4,8}$')
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+      && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 140
+      && data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 80
+      && data.score is number && data.score >= 0 && data.score <= 100
+      && isValidScoreBreakdown(data.scoreBreakdown)
+      && data.attestationMode in ['INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
+      && data.enclaveProvider is string && data.enclaveProvider.size() >= 1 && data.enclaveProvider.size() <= 120
+      && data.codeHashSha256 is string && data.codeHashSha256.size() == 64 && data.codeHashSha256.matches('^[a-f0-9]{64}$')
+      && data.telemetryHashSha256 is string && data.telemetryHashSha256.size() == 64 && data.telemetryHashSha256.matches('^[a-f0-9]{64}$')
+      && data.attestationQuote is string && data.attestationQuote.size() >= 1 && data.attestationQuote.size() <= 4096
+      && data.signatureHex is string && data.signatureHex.size() >= 1 && data.signatureHex.size() <= 1024 && data.signatureHex.matches('^[a-f0-9]+$')
+      && data.publicKeyPem is string && data.publicKeyPem.size() >= 1 && data.publicKeyPem.size() <= 2048
+      && data.issuedAt is string && data.issuedAt.size() >= 1 && data.issuedAt.size() <= 64;
+    }
+
+    function isValidOpportunity(data) {
+      return data.keys().hasAll([
+        'title',
+        'orgName',
+        'type',
+        'requiredDomain',
+        'minScore',
+        'estimatedStipendOrRoi',
+        'locationType',
+        'description'
+      ])
+      && data.keys().hasOnly([
+        'title',
+        'orgName',
+        'type',
+        'requiredDomain',
+        'minScore',
+        'estimatedStipendOrRoi',
+        'locationType',
+        'description'
+      ])
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+      && data.orgName is string && data.orgName.size() >= 1 && data.orgName.size() <= 120
+      && data.type is string && data.type.size() >= 1 && data.type.size() <= 60
+      && data.requiredDomain is string && data.requiredDomain.size() >= 1 && data.requiredDomain.size() <= 80
+      && data.minScore is int && data.minScore >= 0 && data.minScore <= 100
+      && data.estimatedStipendOrRoi is string && data.estimatedStipendOrRoi.size() >= 1 && data.estimatedStipendOrRoi.size() <= 80
+      && data.locationType is string && data.locationType.size() >= 1 && data.locationType.size() <= 60
+      && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000;
+    }
+
+    // Connectivity probe document (non-PII, read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Private user profiles (PII isolated to owner)
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoURL',
+          'role',
+          'division',
+          'institution'
+        ]);
+      allow delete: if false;
+    }
+
+    // Public catalog of debugging challenges (seeded once, immutable)
+    match /challenges/{challengeId} {
+      allow get: if isValidId(challengeId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(challengeId)
+        && isValidChallenge(incoming())
+        && challengeId in [
+          'challenge-campus-queue',
+          'challenge-team-balancer',
+          'challenge-privacy-exporter'
+        ]
+        && !exists(/databases/$(database)/documents/challenges/$(challengeId));
+      allow update, delete: if false;
+    }
+
+    // Owner-scoped submissions
+    match /submissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) && existing().uid == request.auth.uid;
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Publicly verifiable immutable skill receipts
+    match /receipts/{receiptId} {
+      allow get: if isValidId(receiptId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(receiptId)
+        && isValidReceipt(incoming())
+        && (
+          incoming().uid == request.auth.uid
+          || (
+            receiptId == 'SC-2026-8419'
+            && !exists(/databases/$(database)/documents/receipts/SC-2026-8419)
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // Public catalog of student & community opportunities (seeded once, immutable)
+    match /communityOpportunities/{oppId} {
+      allow get: if isValidId(oppId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(oppId)
+        && isValidOpportunity(incoming())
+        && oppId in [
+          'opp-hackathon-slot',
+          'opp-engineering-club',
+          'opp-peer-tutor',
+          'opp-tech-clinic',
+          'opp-lab-assistant'
+        ]
+        && !exists(/databases/$(database)/documents/communityOpportunities/$(oppId));
+      allow update, delete: if false;
+    }
+  }
+}

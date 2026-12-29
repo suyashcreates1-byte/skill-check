@@ -1,0 +1,310 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student or club lead account record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "club_lead"]
+        },
+        "division": {
+          "type": "string",
+          "enum": ["high_school", "college_plus"]
+        },
+        "institution": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "role", "division", "institution", "createdAt"]
+    },
+    "Challenge": {
+      "title": "Challenge",
+      "description": "Hands-on 2-minute debugging challenge definition.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["Foundational", "Intermediate", "Advanced"]
+        },
+        "estimatedMinutes": {
+          "type": "integer"
+        },
+        "brokenDescription": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "starterCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "testCases": {
+          "type": "array",
+          "description": "Bounded list of up to 10 unit test assertions."
+        }
+      },
+      "required": ["slug", "title", "domain", "difficulty", "estimatedMinutes", "brokenDescription", "starterCode", "testCases"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Student code submission with process telemetry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "challengeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "challengeTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "finalCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "explanationText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "telemetry": {
+          "type": "object",
+          "description": "Contains editCount, pasteEvents, testRuns, elapsedSeconds, and bounded milestones array of checkpoint objects."
+        },
+        "score": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "evaluated", "attested"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "challengeId", "challengeTitle", "finalCode", "explanationText", "telemetry", "score", "status", "createdAt"]
+    },
+    "SkillReceipt": {
+      "title": "SkillReceipt",
+      "description": "Immutable hardware-attested credential receipt for public verification.",
+      "type": "object",
+      "properties": {
+        "serialNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^SC-[0-9]{4}-[0-9]{4,8}$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "challengeTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "score": {
+          "type": "number"
+        },
+        "scoreBreakdown": {
+          "type": "object"
+        },
+        "attestationMode": {
+          "type": "string",
+          "enum": ["INTEL_TDX_ENCLAVE", "LOCAL_CRYPTO_SANDBOX"]
+        },
+        "enclaveProvider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "codeHashSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "telemetryHashSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "attestationQuote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "signatureHex": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "publicKeyPem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "issuedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "serialNumber",
+        "uid",
+        "studentName",
+        "challengeTitle",
+        "domain",
+        "score",
+        "scoreBreakdown",
+        "attestationMode",
+        "enclaveProvider",
+        "codeHashSha256",
+        "telemetryHashSha256",
+        "attestationQuote",
+        "signatureHex",
+        "publicKeyPem",
+        "issuedAt"
+      ]
+    },
+    "CommunityOpportunity": {
+      "title": "CommunityOpportunity",
+      "description": "Student, campus club, hackathon, or community opportunity listing.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "orgName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "requiredDomain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "minScore": {
+          "type": "integer"
+        },
+        "estimatedStipendOrRoi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "locationType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": ["title", "orgName", "type", "requiredDomain", "minScore", "estimatedStipendOrRoi", "locationType", "description"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles readable and writable only by the owning authenticated user."
+    },
+    "/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/Challenge" },
+      "description": "Public catalog of hands-on debugging challenges; seeded once."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Owner-scoped student submissions with process telemetry."
+    },
+    "/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/SkillReceipt" },
+      "description": "Publicly verifiable, immutable hardware-attested skill receipts."
+    },
+    "/communityOpportunities/{oppId}": {
+      "schema": { "$ref": "#/entities/CommunityOpportunity" },
+      "description": "Public catalog of campus and community roles; seeded once."
+    }
+  }
+}
