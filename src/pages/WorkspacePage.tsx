@@ -57,6 +57,7 @@ export function WorkspacePage() {
   // Layer 3 — Curveball Defense state
   const [curveballQuestion, setCurveballQuestion] = useState<string>('');
   const [curveballFocus, setCurveballFocus] = useState<string>('');
+  const [curveballSource, setCurveballSource] = useState<'gemini' | 'fallback' | null>(null);
   const [curveballLoading, setCurveballLoading] = useState(false);
   const [curveballError, setCurveballError] = useState<string | null>(null);
 
@@ -75,7 +76,6 @@ export function WorkspacePage() {
   const telemetry = useProcessTelemetry();
   const { reset: resetTelemetry } = telemetry;
 
-  // Apply ?domain= once if it matches one of the 4 tracks
   useEffect(() => {
     if (!requestedDomain || appliedUrlDomainRef.current === requestedDomain) return;
     const match = SKILL_DOMAINS.find((d) => d.toLowerCase() === requestedDomain.toLowerCase());
@@ -93,7 +93,6 @@ export function WorkspacePage() {
     return filteredCurricula[0] || null;
   }, [filteredCurricula, selectedId]);
 
-  // Reset editor cleanly whenever domain or active role changes
   useEffect(() => {
     if (!activeCurriculum) return;
     if (initializedIdRef.current === activeCurriculum.id) return;
@@ -113,6 +112,7 @@ export function WorkspacePage() {
     setCheckedRubric([]);
     setCurveballQuestion('');
     setCurveballFocus('');
+    setCurveballSource(null);
     setCurveballError(null);
     setSealStage('idle');
     setSealError(null);
@@ -148,7 +148,6 @@ export function WorkspacePage() {
   const rubricStepDone =
     checkedRubric.length >= totalRubricItems || (checkedRubric.length > 0 && explanationReady);
 
-  // 3-step adaptive progress state
   const stepStatuses = useMemo(() => {
     const step1Done = isCodeMode ? allTestsPassed : draftReady;
     const step2Done = isCodeMode ? explanationReady : rubricStepDone;
@@ -160,19 +159,19 @@ export function WorkspacePage() {
       ? [
           {
             num: 1,
-            label: 'Fix the buggy code & pass 3/3 tests',
+            label: 'Diagnose & pass all tests',
             done: step1Done,
             active: activeStep === 1,
             meta: testSummary
               ? `${testSummary.passed}/${testSummary.total} passing`
               : runningTests
-                ? 'Running…'
-                : 'Not run yet',
+                ? 'Running'
+                : 'Not run',
             targetRef: testSummary ? testConsoleRef : editorSectionRef,
           },
           {
             num: 2,
-            label: 'Write your brief explanation',
+            label: 'Write your explanation',
             done: step2Done,
             active: activeStep === 2,
             meta: explanationReady ? 'Ready' : `${explanationTrimmed.length}/15+ chars`,
@@ -180,7 +179,7 @@ export function WorkspacePage() {
           },
           {
             num: 3,
-            label: 'Answer the curveball & record video defense',
+            label: 'Answer defense & record video',
             done: step3Done,
             active: activeStep === 3,
             meta: step3Done
@@ -188,7 +187,7 @@ export function WorkspacePage() {
               : curveballQuestion
                 ? 'Record video'
                 : videoEvidence
-                  ? 'Generate curveball'
+                  ? 'Generate question'
                   : 'Pending',
             targetRef: defenseSectionRef,
           },
@@ -196,7 +195,7 @@ export function WorkspacePage() {
       : [
           {
             num: 1,
-            label: 'Write your structured plan/audit',
+            label: 'Write your structured brief',
             done: step1Done,
             active: activeStep === 1,
             meta: draftReady ? `${draftText.trim().length} chars` : `${draftText.trim().length}/80+ chars`,
@@ -204,7 +203,7 @@ export function WorkspacePage() {
           },
           {
             num: 2,
-            label: 'Check against the role rubric',
+            label: 'Review against role rubric',
             done: step2Done,
             active: activeStep === 2,
             meta: `${checkedRubric.length}/${totalRubricItems} checked`,
@@ -212,7 +211,7 @@ export function WorkspacePage() {
           },
           {
             num: 3,
-            label: 'Answer the curveball & record video defense',
+            label: 'Answer defense & record video',
             done: step3Done,
             active: activeStep === 3,
             meta: step3Done
@@ -220,7 +219,7 @@ export function WorkspacePage() {
               : curveballQuestion
                 ? 'Record video'
                 : videoEvidence
-                  ? 'Generate curveball'
+                  ? 'Generate question'
                   : 'Pending',
             targetRef: defenseSectionRef,
           },
@@ -272,6 +271,7 @@ export function WorkspacePage() {
     setCheckedRubric([]);
     setCurveballQuestion('');
     setCurveballFocus('');
+    setCurveballSource(null);
     setCurveballError(null);
     setSealStage('idle');
     setSealError(null);
@@ -282,7 +282,7 @@ export function WorkspacePage() {
     setTestConsoleExpanded(true);
     setTestRunPulse(true);
     if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
-    pulseTimerRef.current = window.setTimeout(() => setTestRunPulse(false), 1800);
+    pulseTimerRef.current = window.setTimeout(() => setTestRunPulse(false), 1600);
     requestAnimationFrame(() => {
       testConsoleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
@@ -340,7 +340,7 @@ export function WorkspacePage() {
           : undefined;
 
       if (rawResults.length === 0 && !runtimeError) {
-        throw new Error('No test case results were returned by the sandbox.');
+        throw new Error('No test case results were returned by the execution runtime.');
       }
 
       return {
@@ -353,7 +353,7 @@ export function WorkspacePage() {
       };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Test runner timed out after 12 seconds. Please retry.');
+        throw new Error('Test execution timed out after 12 seconds. Please retry.');
       }
       throw err;
     } finally {
@@ -386,7 +386,7 @@ export function WorkspacePage() {
     setCurveballLoading(true);
     setCurveballError(null);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18000);
+    const timer = window.setTimeout(() => controller.abort(), 13000);
     try {
       const response = await fetch('/api/workspace/curveball', {
         method: 'POST',
@@ -404,6 +404,7 @@ export function WorkspacePage() {
       const body = (await response.json().catch(() => null)) as {
         question?: string;
         focusArea?: string;
+        source?: 'gemini' | 'fallback';
         error?: string;
       } | null;
 
@@ -413,16 +414,17 @@ export function WorkspacePage() {
 
       setCurveballQuestion(body.question);
       setCurveballFocus(body.focusArea || 'Defense Check');
+      setCurveballSource(body.source === 'fallback' ? 'fallback' : 'gemini');
     } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        setCurveballError('Defense question request timed out after 18s. Click Retry.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setCurveballError('Defense question request timed out after 13s. Click Retry.');
       } else {
         setCurveballError(
           err instanceof Error ? err.message : 'Could not generate defense question.'
         );
       }
     } finally {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       setCurveballLoading(false);
     }
   };
@@ -440,7 +442,7 @@ export function WorkspacePage() {
     if (!draftReady) {
       setSealError(
         isCodeMode
-          ? 'Enter your solution code before submitting.'
+          ? 'Enter your implementation code before submitting.'
           : 'Write a substantive case brief or UX critique (80+ characters) before submitting.'
       );
       return;
@@ -471,7 +473,7 @@ export function WorkspacePage() {
         }
       }
 
-      const studentName = profile?.displayName || user.displayName || 'Verified Student';
+      const studentName = profile?.displayName || user.displayName || 'Verified Candidate';
 
       setSealStage('hashing');
       const finalMilestones = telemetry.recordSubmit(passed, total, autoRanTests);
@@ -583,22 +585,22 @@ export function WorkspacePage() {
   return (
     <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-10 sm:py-12">
       {/* Page Title Bar */}
-      <div className="pb-6 border-b border-[#D6D1C7] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="pb-6 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="font-mono text-[11px] tracking-[0.12em] uppercase text-[#C83E2B]">
-            {selectedDomain} Track · Unified 3-Layer Verification Studio
+          <p className="text-[12px] font-medium text-[#C6FF4D]">
+            {selectedDomain} Track · Verification Studio
           </p>
-          <h1 className="font-display text-4xl text-[#181817] mt-1.5">
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] text-[#F5F5F5] mt-1.5">
             {selectedDomain} Proof-of-Work Checks
           </h1>
-          <p className="text-[13.5px] text-[#5C5852] mt-1.5 max-w-[65ch]">
-            Every check produces a stackable, tamper-evident transcript binding output proof, process telemetry, and a targeted defense walkthrough.
+          <p className="text-[14px] text-[#A4A8B0] mt-2 max-w-[65ch]">
+            Every check produces a tamper-evident credential binding output proof, process telemetry, and a targeted defense walkthrough
           </p>
         </div>
-        <p className="font-mono text-[11px] text-[#5C5852] shrink-0">
+        <p className="text-[12px] text-[#A4A8B0] shrink-0">
           {user
             ? `Signed in as ${profile?.displayName || user.displayName}`
-            : 'Sign in required to save transcripts'}
+            : 'Sign in required to save credentials'}
         </p>
       </div>
 
@@ -606,14 +608,14 @@ export function WorkspacePage() {
       {activeCurriculum && (
         <nav
           aria-label="Workspace 3-step progress guide"
-          className="mt-6 grid grid-cols-1 md:grid-cols-3 border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] divide-y md:divide-y-0 md:divide-x divide-[#D6D1C7]"
+          className="mt-6 grid grid-cols-1 md:grid-cols-3 glass-panel rounded-[10px] divide-y md:divide-y-0 md:divide-x divide-white/[0.08] overflow-hidden"
         >
           {stepStatuses.map((step) => {
             const stateClass = step.done
-              ? 'bg-[#EFF4F1]/75 text-[#1F513B]'
+              ? 'bg-emerald-500/[0.07] hover:bg-emerald-500/[0.11]'
               : step.active
-                ? 'bg-[#ECE8DF]/80 text-[#181817]'
-                : 'text-[#5C5852] hover:bg-[#ECE8DF]/40';
+                ? 'bg-[#C6FF4D]/[0.06] hover:bg-[#C6FF4D]/[0.09]'
+                : 'hover:bg-white/[0.03]';
             return (
               <button
                 key={step.num}
@@ -621,31 +623,31 @@ export function WorkspacePage() {
                 onClick={() =>
                   step.targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
                 }
-                className={`px-4 py-3 text-left flex items-start gap-3 transition-colors cursor-pointer ${stateClass}`}
+                className={`px-4 py-3.5 text-left flex items-start gap-3 transition-colors cursor-pointer ${stateClass}`}
               >
                 <span
-                  className={`mt-0.5 w-6 h-6 shrink-0 rounded-[2px] border font-mono text-[11px] font-semibold flex items-center justify-center ${
+                  className={`mt-0.5 w-6 h-6 shrink-0 rounded-[6px] border font-mono text-[11px] font-semibold flex items-center justify-center ${
                     step.done
-                      ? 'border-[#1F513B] bg-[#1F513B] text-[#F6F4EF]'
+                      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-300'
                       : step.active
-                        ? 'border-[#C83E2B] bg-[#C83E2B] text-[#F6F4EF]'
-                        : 'border-[#D6D1C7] bg-[#F6F4EF] text-[#5C5852]'
+                        ? 'border-[#C6FF4D] bg-[#C6FF4D] text-[#08090B]'
+                        : 'border-white/[0.14] bg-white/[0.04] text-[#A4A8B0]'
                   }`}
                 >
                   {step.done ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : step.num}
                 </span>
                 <div className="min-w-0">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#5C5852]">
+                  <p className="text-[11px] text-[#A4A8B0]">
                     Step {step.num}{' '}
                     <span
-                      className={`ml-1 font-semibold ${
-                        step.done ? 'text-[#1F513B]' : step.active ? 'text-[#C83E2B]' : ''
+                      className={`ml-1 font-mono font-medium ${
+                        step.done ? 'text-emerald-300' : step.active ? 'text-[#C6FF4D]' : 'text-[#A4A8B0]'
                       }`}
                     >
                       · {step.meta}
                     </span>
                   </p>
-                  <p className="text-[12.5px] font-medium leading-snug text-[#181817] mt-0.5">
+                  <p className="text-[13px] font-medium leading-snug text-[#F5F5F5] mt-0.5">
                     {step.label}
                   </p>
                 </div>
@@ -656,21 +658,21 @@ export function WorkspacePage() {
       )}
 
       {catalogError && (
-        <div className="mt-6 p-4 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] text-[13px] text-[#7E2317]">
+        <div className="mt-6 p-4 border border-red-500/35 bg-red-950/45 rounded-[8px] text-[13px] text-red-200">
           {catalogError}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 border-b border-[#D6D1C7]">
-        {/* Left Rail (3 cols): Filtered strictly to selectedDomain */}
-        <aside className="lg:col-span-3 lg:border-r border-[#D6D1C7] divide-y divide-[#D6D1C7]">
+      <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left Rail (3 cols) */}
+        <aside className="lg:col-span-3 glass-panel rounded-[12px] divide-y divide-white/[0.08] overflow-hidden">
           {catalogLoading && filteredCurricula.length === 0 ? (
-            <div className="py-8 pr-5 text-sm text-[#5C5852]">Loading {selectedDomain} roles…</div>
+            <div className="p-6 text-sm text-[#A4A8B0]">Loading {selectedDomain} roles…</div>
           ) : filteredCurricula.length === 0 ? (
-            <div className="py-8 pr-5 space-y-3 text-sm text-[#5C5852]">
+            <div className="p-6 space-y-3 text-sm text-[#A4A8B0]">
               <p>No {selectedDomain} roles published yet.</p>
-              <Link to="/review" className="text-[#C83E2B] underline underline-offset-4 text-[12px]">
-                Generate one in Reviewer Desk →
+              <Link to="/review" className="text-[#C6FF4D] hover:underline underline-offset-4 text-[12px]">
+                Create one in Review Desk
               </Link>
             </div>
           ) : (
@@ -682,32 +684,30 @@ export function WorkspacePage() {
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectCurriculum(item.id)}
-                  className={`w-full text-left py-6 px-4 transition-colors cursor-pointer ${
-                    active ? 'bg-[#ECE8DF]' : 'hover:bg-[#ECE8DF]/50'
+                  className={`w-full text-left p-5 transition-colors cursor-pointer ${
+                    active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#5C5852]">
-                    <span className="tabular-nums text-[#C83E2B] font-semibold">
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-[#A4A8B0]">
+                    <span className={`tabular-nums font-semibold ${active ? 'text-[#C6FF4D]' : 'text-[#A4A8B0]'}`}>
                       {String(idx + 1).padStart(2, '0')}
                     </span>
                     <span className="whitespace-nowrap">
                       {item.checkType === 'code_and_video' ? 'CODE' : 'CASE'} · {item.estimatedMinutes}m
                     </span>
                   </div>
-                  <p className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#5C5852] mt-2">
-                    {item.roleTitle}
-                  </p>
-                  <h2 className="font-display text-[20px] leading-snug text-[#181817] mt-1">
+                  <p className="text-[11px] text-[#A4A8B0] mt-2">{item.roleTitle}</p>
+                  <h2 className="text-[16px] font-semibold tracking-[-0.015em] leading-snug text-[#F5F5F5] mt-1">
                     {item.title}
                   </h2>
                   {item.isAiGenerated && (
-                    <p className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#C83E2B] mt-2">
-                      Recruiter Custom Blueprint
+                    <p className="text-[11px] font-medium text-[#C6FF4D] mt-2">
+                      Custom Blueprint
                     </p>
                   )}
                   {isCompleted && (
-                    <p className="font-mono text-[10px] font-semibold tracking-[0.08em] uppercase text-[#1F513B] mt-2">
-                      Transcript Recorded
+                    <p className="text-[11px] font-medium text-emerald-300 mt-2">
+                      Credential Recorded
                     </p>
                   )}
                 </button>
@@ -717,92 +717,88 @@ export function WorkspacePage() {
         </aside>
 
         {/* Main Workbench (9 cols) */}
-        <section className="lg:col-span-9 py-8 lg:pl-10 space-y-6">
+        <section className="lg:col-span-9 space-y-6">
           {!activeCurriculum ? (
-            <p className="text-sm text-[#5C5852]">
-              Select a role check from the left rail or switch tracks in the header.
-            </p>
+            <div className="glass-panel rounded-[12px] p-8 text-sm text-[#A4A8B0]">
+              Select a role check from the left rail or switch tracks in the top bar.
+            </div>
           ) : (
             <>
-              {/* A. Role Brief & Industry Skills */}
-              <div className="space-y-3">
+              {/* A. Role Brief */}
+              <div className="glass-panel rounded-[12px] p-6 sm:p-7 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="font-mono text-[11px] tracking-[0.08em] uppercase text-[#5C5852]">
+                  <p className="text-[12px] text-[#A4A8B0]">
                     {activeCurriculum.domain} · {activeCurriculum.roleTitle} ·{' '}
                     {activeCurriculum.difficulty} ·{' '}
                     {activeCurriculum.checkType === 'code_and_video'
-                      ? 'Code + Video Defense'
-                      : 'Case Brief + Video Defense'}
+                      ? 'Code & Video Defense'
+                      : 'Case Brief & Video Defense'}
                   </p>
                   {completedTitlesSet.has(activeCurriculum.title) && (
-                    <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[#1F513B]">
-                      Prior Transcript Found
+                    <span className="font-mono text-[11px] font-medium text-emerald-300">
+                      Prior Credential Found
                     </span>
                   )}
                 </div>
-                <h2 className="font-display text-3xl sm:text-[34px] leading-tight text-[#181817]">
+                <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] leading-tight text-[#F5F5F5]">
                   {activeCurriculum.title}
                 </h2>
-                <p className="text-[14.5px] leading-[1.68] text-[#5C5852] max-w-[70ch]">
+                <p className="text-[14px] leading-[1.68] text-[#A4A8B0] max-w-[72ch]">
                   {activeCurriculum.taskBrief}
                 </p>
-
-                {/* Industry Skill Line */}
-                <p className="font-mono text-[11px] text-[#181817] pt-1">
-                  <span className="text-[#5C5852] uppercase tracking-[0.08em] mr-2">
-                    Target Skills:
-                  </span>
+                <p className="text-[12px] text-[#F5F5F5]/85 pt-1">
+                  <span className="text-[#A4A8B0] mr-2">Focus areas:</span>
                   {activeCurriculum.industrySkills.join(' · ')}
                 </p>
-              </div>
 
-              {/* 3-Milestone Roadmap Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] divide-y sm:divide-y-0 sm:divide-x divide-[#D6D1C7]">
-                {activeCurriculum.roadmap.map((step, i) => (
-                  <div key={step.stage} className="p-4 space-y-1">
-                    <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em]">
-                      <span className={i === 2 ? 'text-[#1F513B] font-semibold' : 'text-[#C83E2B]'}>
-                        0{i + 1} · {step.stage}
-                      </span>
-                      <span className="text-[#5C5852] tabular-nums">{step.estimatedHours}h</span>
+                {/* 3-Milestone Roadmap Strip */}
+                <div className="pt-4 mt-2 border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-3 gap-5">
+                  {activeCurriculum.roadmap.map((step, i) => (
+                    <div key={step.stage} className="space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[10.5px]">
+                        <span className={i === 2 ? 'text-[#C6FF4D] font-medium' : 'text-[#A4A8B0]'}>
+                          0{i + 1} · {step.stage}
+                        </span>
+                        <span className="text-[#A4A8B0] tabular-nums">{step.estimatedHours}h</span>
+                      </div>
+                      <p className="text-[13px] font-medium text-[#F5F5F5]">{step.title}</p>
+                      <p className="text-[12px] text-[#A4A8B0] leading-snug">{step.outcome}</p>
                     </div>
-                    <p className="text-[13px] font-medium text-[#181817]">{step.title}</p>
-                    <p className="text-[12px] text-[#5C5852] leading-snug">{step.outcome}</p>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
 
               {/* Layer 2 — Live Process Telemetry Strip */}
               <div
                 aria-label="Recorded process telemetry"
-                className="py-2.5 border-y border-[#D6D1C7] font-mono text-[11px] sm:text-[11.5px] tracking-[0.05em] text-[#181817] flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums"
+                className="px-4 py-3 glass-panel rounded-[8px] font-mono text-[11.5px] text-[#F5F5F5] flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums"
               >
-                <span className="text-[#5C5852]">LAYER 2 PROCESS:</span>
-                <span>ELAPSED {formatClock(telemetry.elapsedSeconds)}</span>
-                <span aria-hidden="true" className="text-[#5C5852]">·</span>
-                <span>EDITS {telemetry.editCount}</span>
-                <span aria-hidden="true" className="text-[#5C5852]">·</span>
-                <span>{isCodeMode ? `TEST RUNS ${telemetry.testRuns}` : `DRAFT CHARS ${draftText.length}`}</span>
-                <span aria-hidden="true" className="text-[#5C5852]">·</span>
+                <span className="text-[#A4A8B0]">Process Trace</span>
+                <span>Elapsed {formatClock(telemetry.elapsedSeconds)}</span>
+                <span aria-hidden="true" className="text-white/20">·</span>
+                <span>Edits {telemetry.editCount}</span>
+                <span aria-hidden="true" className="text-white/20">·</span>
+                <span>{isCodeMode ? `Runs ${telemetry.testRuns}` : `Chars ${draftText.length}`}</span>
+                <span aria-hidden="true" className="text-white/20">·</span>
                 <span>
-                  PASTES {telemetry.pasteEvents}
+                  Pastes {telemetry.pasteEvents}
                   {telemetry.pastedChars > 0 ? ` (${telemetry.pastedChars} chars)` : ''}
                 </span>
               </div>
 
-              {/* Layer 1 — Adaptive Output Proof (Code VM vs. Structured Case Editor) */}
+              {/* Layer 1 — Code or Case Editor */}
               <div ref={editorSectionRef} className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-3">
-                    <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#181817]">
-                      Layer 1 · {isCodeMode ? 'Code Output Proof (Node VM)' : 'Structured Case / Critique Proof'}
+                    <span className="text-[13px] font-semibold text-[#F5F5F5]">
+                      {isCodeMode ? 'Implementation Editor' : 'Structured Case Brief'}
                     </span>
                     <button
                       type="button"
                       onClick={handleResetStarter}
-                      className="px-2.5 py-1 text-[11.5px] font-medium border border-[#D6D1C7] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:border-[#181817] cursor-pointer"
+                      className="px-2.5 py-1 text-[11.5px] font-medium border border-white/[0.12] bg-[#111318]/80 text-[#A4A8B0] rounded-[6px] hover:text-[#F5F5F5] hover:border-white/[0.25] transition-colors cursor-pointer"
                     >
-                      Reset Template
+                      Reset
                     </button>
                   </div>
 
@@ -812,25 +808,25 @@ export function WorkspacePage() {
                         <button
                           type="button"
                           onClick={() => revealTestConsole()}
-                          className={`px-2.5 py-1 font-mono text-[11px] font-semibold border rounded-[2px] tabular-nums cursor-pointer ${
+                          className={`px-2.5 py-1 font-mono text-[11px] font-semibold border rounded-[6px] tabular-nums cursor-pointer ${
                             allTestsPassed
-                              ? 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]'
-                              : 'border-[#C83E2B] bg-[#FBECE9] text-[#C83E2B]'
+                              ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-300'
+                              : 'border-red-400/40 bg-red-500/12 text-red-300'
                           }`}
                         >
                           {testSummary.passed}/{testSummary.total} Passing
                         </button>
                       )}
                       {testError && !runningTests && (
-                        <span className="px-2.5 py-1 font-mono text-[11px] font-semibold border border-[#C83E2B] bg-[#FBECE9] text-[#7E2317] rounded-[2px]">
-                          Test Error
+                        <span className="px-2.5 py-1 font-mono text-[11px] font-semibold border border-red-400/40 bg-red-500/12 text-red-300 rounded-[6px]">
+                          Execution Error
                         </span>
                       )}
                       <button
                         type="button"
                         onClick={() => void handleRunTests()}
                         disabled={runningTests || isBusy}
-                        className="inline-flex items-center gap-2 px-4 py-1.5 text-[12px] font-medium bg-[#181817] text-[#F6F4EF] rounded-[2px] hover:bg-[#2F2E2C] whitespace-nowrap cursor-pointer disabled:opacity-65"
+                        className="inline-flex items-center gap-2 px-4 py-1.5 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                       >
                         {runningTests && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                         {runningTests ? 'Running Tests…' : 'Run Tests'}
@@ -847,8 +843,8 @@ export function WorkspacePage() {
                       onPasteChars={(count) => telemetry.recordPaste(count)}
                       ariaLabel={`Code editor for ${activeCurriculum.title}`}
                     />
-                    <p className="font-mono text-[10.5px] text-[#5C5852]">
-                      Tab inserts 2 spaces · Executes server-side in an isolated Node VM sandbox (1500ms timeout, zero filesystem/network access).
+                    <p className="font-mono text-[11px] text-[#A4A8B0]">
+                      Tab inserts 2 spaces · Executes in an isolated Node VM runtime (1500ms limit, zero network/filesystem access)
                     </p>
                   </>
                 ) : (
@@ -863,48 +859,48 @@ export function WorkspacePage() {
                       }}
                       aria-label={`Case editor for ${activeCurriculum.title}`}
                       placeholder="Draft your structured plan, critique, or strategy brief…"
-                      className="w-full p-4 text-[13.5px] leading-[1.65] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[3px] text-[#181817] resize-y focus:bg-[#FDFCF9]"
+                      className="w-full p-4 text-[13.5px] leading-[1.65] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[8px] text-[#F5F5F5] resize-y focus:outline-none focus:border-[#C6FF4D]/50"
                     />
-                    <p className="font-mono text-[10.5px] text-[#5C5852]">
-                      Graded server-side against the 4-point role rubric below via Gemini (store: false). Pasting large blocks is noted on your process trace.
+                    <p className="font-mono text-[11px] text-[#A4A8B0]">
+                      Evaluated server-side against the role rubric with zero retention. Large pastes are recorded on your process trace
                     </p>
                   </>
                 )}
               </div>
 
-              {/* Visible Test Results Console (Code Mode) OR Interactive 4-Point Rubric Ledger (Case Mode) */}
+              {/* Test Results Console (NO hints, NO Expected values — only Name, PASS/FAIL, runtime ms, Actual/Error) */}
               {isCodeMode ? (
                 <div
                   ref={testConsoleRef}
                   role="region"
                   aria-live="polite"
                   aria-label="Test Results Console"
-                  className={`border rounded-[3px] bg-[#FBFAF6] transition-colors ${
+                  className={`glass-panel rounded-[10px] overflow-hidden transition-colors ${
                     testRunPulse
-                      ? 'border-2 border-[#C83E2B]'
+                      ? 'border-[#C6FF4D]/60'
                       : allTestsPassed
-                        ? 'border-[#1F513B]'
-                        : testSummary || testError
-                          ? 'border-[#181817]'
-                          : 'border-[#D6D1C7]'
+                        ? 'border-emerald-400/35'
+                        : testError
+                          ? 'border-red-400/35'
+                          : 'border-white/[0.08]'
                   }`}
                 >
-                  <div className="px-4 py-2.5 border-b border-[#D6D1C7] bg-[#F2EFE8] flex flex-wrap items-center justify-between gap-3">
+                  <div className="px-4 py-3 border-b border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#181817]">
+                      <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
                         Test Results Console
                       </h3>
                       {runningTests ? (
-                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#C83E2B] font-semibold">
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#C6FF4D]">
                           <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          Executing sandbox…
+                          Executing…
                         </span>
                       ) : testSummary ? (
                         <span
-                          className={`font-mono text-[11px] font-semibold px-2 py-0.5 border rounded-[2px] tabular-nums ${
+                          className={`font-mono text-[11px] font-semibold px-2 py-0.5 border rounded-[4px] tabular-nums ${
                             allTestsPassed
-                              ? 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]'
-                              : 'border-[#C83E2B] bg-[#FBECE9] text-[#C83E2B]'
+                              ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-300'
+                              : 'border-red-400/40 bg-red-500/12 text-red-300'
                           }`}
                         >
                           {testSummary.passed}/{testSummary.total} Passing
@@ -913,22 +909,22 @@ export function WorkspacePage() {
                             : ''}
                         </span>
                       ) : (
-                        <span className="font-mono text-[11px] text-[#5C5852]">
-                          Click Run Tests to inspect output
+                        <span className="font-mono text-[11px] text-[#A4A8B0]">
+                          Run tests to view output
                         </span>
                       )}
                     </div>
 
                     <div className="flex items-center gap-3">
                       {lastTestRunAt && !runningTests && (
-                        <span className="font-mono text-[10px] text-[#5C5852] tabular-nums">
-                          Last run {lastTestRunAt}
+                        <span className="font-mono text-[11px] text-[#A4A8B0] tabular-nums">
+                          {lastTestRunAt}
                         </span>
                       )}
                       <button
                         type="button"
                         onClick={() => setTestConsoleExpanded((v) => !v)}
-                        className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-[#181817] underline cursor-pointer"
+                        className="font-mono text-[11px] text-[#A4A8B0] hover:text-[#F5F5F5] cursor-pointer"
                       >
                         {testConsoleExpanded || testSummary || testError ? 'Hide' : 'Show'}
                       </button>
@@ -938,13 +934,13 @@ export function WorkspacePage() {
                   {testError && (
                     <div
                       role="alert"
-                      className="p-4 border-b border-[#D6D1C7] bg-[#FBECE9] text-[12.5px] text-[#7E2317] font-mono break-words flex flex-wrap items-center justify-between gap-3"
+                      className="p-4 border-b border-white/[0.08] bg-red-950/45 text-[12px] text-red-200 font-mono break-words flex flex-wrap items-center justify-between gap-3"
                     >
-                      <span>Test execution error: {testError}</span>
+                      <span>Execution error: {testError}</span>
                       <button
                         type="button"
                         onClick={() => void handleRunTests()}
-                        className="px-2.5 py-1 text-[11px] uppercase border border-[#C83E2B] bg-[#F6F4EF] text-[#7E2317] rounded-[2px] cursor-pointer"
+                        className="px-2.5 py-1 text-[11px] border border-red-400/50 bg-[#111318] text-red-200 rounded-[4px] cursor-pointer"
                       >
                         Retry
                       </button>
@@ -952,7 +948,7 @@ export function WorkspacePage() {
                   )}
 
                   {testSummary?.runtimeError && (
-                    <div className="p-4 border-b border-[#D6D1C7] bg-[#FBECE9] text-[12.5px] text-[#7E2317] font-mono break-words">
+                    <div className="p-4 border-b border-white/[0.08] bg-red-950/45 text-[12px] text-red-200 font-mono break-words">
                       Syntax / runtime error: {testSummary.runtimeError}
                     </div>
                   )}
@@ -960,60 +956,65 @@ export function WorkspacePage() {
                   {(testConsoleExpanded || Boolean(testSummary) || runningTests || !testError) && (
                     <>
                       {!testSummary ? (
-                        <ul className="divide-y divide-[#D6D1C7]">
-                          {(activeCurriculum.testCases || []).map((tc) => (
-                            <li key={tc.name} className="px-4 py-3.5 flex items-baseline justify-between gap-4">
-                              <div>
-                                <p className="text-[13px] font-medium text-[#181817]">{tc.name}</p>
-                                <p className="text-[12px] text-[#5C5852] mt-0.5">{tc.description}</p>
-                              </div>
-                              <span className="font-mono text-[11px] text-[#5C5852] shrink-0">
-                                {runningTests ? 'RUNNING…' : 'PENDING'}
+                        <ul className="divide-y divide-white/[0.06]">
+                          {(activeCurriculum.testCases || []).map((tc, idx) => (
+                            <li key={tc.name} className="px-4 py-3.5 flex items-center justify-between gap-4">
+                              <p className="text-[13px] font-medium text-[#F5F5F5]">
+                                <span className="font-mono text-[11px] text-[#A4A8B0] mr-2.5 tabular-nums">
+                                  0{idx + 1}
+                                </span>
+                                {tc.name}
+                              </p>
+                              <span className="font-mono text-[11px] text-[#A4A8B0] shrink-0">
+                                {runningTests ? 'RUNNING' : 'PENDING'}
                               </span>
                             </li>
                           ))}
                         </ul>
                       ) : (
-                        <ul className="divide-y divide-[#D6D1C7]">
+                        <ul className="divide-y divide-white/[0.06]">
                           {testSummary.results.map((result, idx) => (
                             <li
                               key={`${idx}-${result.name}`}
-                              className={`px-4 py-3.5 space-y-1.5 ${
-                                result.passed ? 'bg-[#EFF4F1]/35' : 'bg-[#FBECE9]/35'
+                              className={`px-4 py-3.5 space-y-2 ${
+                                result.passed ? 'bg-emerald-500/[0.04]' : 'bg-red-500/[0.05]'
                               }`}
                             >
-                              <div className="flex items-baseline justify-between gap-4">
-                                <p className="text-[13px] font-medium text-[#181817]">
-                                  <span className="font-mono text-[11px] text-[#5C5852] mr-2 tabular-nums">
+                              <div className="flex items-center justify-between gap-4">
+                                <p className="text-[13px] font-medium text-[#F5F5F5]">
+                                  <span className="font-mono text-[11px] text-[#A4A8B0] mr-2.5 tabular-nums">
                                     0{idx + 1}
                                   </span>
                                   {result.name}
                                 </p>
-                                <span
-                                  className={`font-mono text-[10.5px] font-semibold tracking-[0.08em] px-2 py-0.5 border rounded-[2px] shrink-0 ${
-                                    result.passed
-                                      ? 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]'
-                                      : 'border-[#C83E2B] bg-[#FBECE9] text-[#C83E2B]'
-                                  }`}
-                                >
-                                  {result.passed ? 'PASS' : 'FAIL'}
-                                </span>
+                                <div className="flex items-center gap-3 shrink-0">
+                                  {typeof testSummary.executionMs === 'number' && (
+                                    <span className="font-mono text-[11px] text-[#A4A8B0] tabular-nums">
+                                      {testSummary.executionMs}ms
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`font-mono text-[10.5px] font-semibold tracking-[0.06em] px-2 py-0.5 border rounded-[4px] ${
+                                      result.passed
+                                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                                        : 'border-red-400/40 bg-red-500/15 text-red-300'
+                                    }`}
+                                  >
+                                    {result.passed ? 'PASS' : 'FAIL'}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[11px] text-[#5C5852] pl-6">
+                              <div className="font-mono text-[11.5px] text-[#A4A8B0] pl-7 space-y-1">
                                 <p className="break-words">
-                                  <span className="text-[#181817] font-medium">Expected:</span>{' '}
-                                  {result.expected}
+                                  <span className="text-[#F5F5F5]/80">Actual Output:</span>{' '}
+                                  <span className="text-[#F5F5F5]">{result.actual}</span>
                                 </p>
-                                <p className="break-words">
-                                  <span className="text-[#181817] font-medium">Actual:</span>{' '}
-                                  {result.actual}
-                                </p>
+                                {result.error && (
+                                  <p className="text-red-300 break-words">
+                                    Error: {result.error}
+                                  </p>
+                                )}
                               </div>
-                              {result.error && (
-                                <p className="font-mono text-[11px] text-[#C83E2B] break-words pl-6">
-                                  Error: {result.error}
-                                </p>
-                              )}
                             </li>
                           ))}
                         </ul>
@@ -1024,22 +1025,22 @@ export function WorkspacePage() {
               ) : (
                 <div
                   ref={rubricSectionRef}
-                  className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px]"
+                  className="glass-panel rounded-[10px] overflow-hidden"
                 >
-                  <div className="px-4 py-2.5 border-b border-[#D6D1C7] bg-[#F2EFE8] flex items-center justify-between gap-3">
-                    <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#181817]">
-                      4-Point Role Grading Rubric (Self-Check)
+                  <div className="px-4 py-3 border-b border-white/[0.08] bg-white/[0.02] flex items-center justify-between gap-3">
+                    <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
+                      Role Evaluation Rubric
                     </h3>
-                    <span className="font-mono text-[11px] text-[#5C5852] tabular-nums">
-                      {checkedRubric.length}/{totalRubricItems} reviewed · Graded on submit
+                    <span className="font-mono text-[11px] text-[#A4A8B0] tabular-nums">
+                      {checkedRubric.length}/{totalRubricItems} checked
                     </span>
                   </div>
-                  <ul className="divide-y divide-[#D6D1C7]">
+                  <ul className="divide-y divide-white/[0.06]">
                     {activeCurriculum.rubric.map((r) => {
                       const isChecked = checkedRubric.includes(r.criterion);
                       return (
                         <li key={r.criterion}>
-                          <label className="px-4 py-3 flex items-start justify-between gap-4 cursor-pointer hover:bg-[#ECE8DF]/40">
+                          <label className="px-4 py-3.5 flex items-start justify-between gap-4 cursor-pointer hover:bg-white/[0.03] transition-colors">
                             <div className="flex items-start gap-3">
                               <input
                                 type="checkbox"
@@ -1051,16 +1052,16 @@ export function WorkspacePage() {
                                       : [...prev, r.criterion]
                                   )
                                 }
-                                className="mt-1 accent-[#1F513B] cursor-pointer"
+                                className="mt-1 accent-[#C6FF4D] cursor-pointer"
                               />
                               <div>
-                                <p className="text-[13px] font-medium text-[#181817]">
+                                <p className="text-[13px] font-medium text-[#F5F5F5]">
                                   {r.criterion}
                                 </p>
-                                <p className="text-[12px] text-[#5C5852] mt-0.5">{r.guidance}</p>
+                                <p className="text-[12px] text-[#A4A8B0] mt-0.5">{r.guidance}</p>
                               </div>
                             </div>
-                            <span className="font-mono text-[11px] font-semibold text-[#181817] shrink-0 tabular-nums">
+                            <span className="font-mono text-[11px] font-medium text-[#F5F5F5] shrink-0 tabular-nums">
                               {r.maxPoints} pts
                             </span>
                           </label>
@@ -1071,25 +1072,25 @@ export function WorkspacePage() {
                 </div>
               )}
 
-              {/* Layer 3 — Defense Proof: Targeted Curveball Question */}
+              {/* Layer 3 — Defense Question */}
               <div
                 ref={defenseSectionRef}
-                className="border border-[#181817] bg-[#ECE8DF]/75 rounded-[3px] p-5 space-y-3"
+                className="glass-panel rounded-[10px] p-5 sm:p-6 space-y-4"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#C83E2B]">
-                      Layer 3 · Defense Proof (Curveball Follow-Up)
+                    <p className="text-[12px] font-medium text-[#C6FF4D]">
+                      Defense Follow-Up
                     </p>
-                    <p className="text-[13px] text-[#181817] mt-0.5">
-                      Generate 1 follow-up question tailored to your actual {isCodeMode ? 'code' : 'case brief'}, then answer it in your short video walkthrough below.
+                    <p className="text-[13px] text-[#A4A8B0] mt-0.5">
+                      Generate one targeted follow-up question from your actual {isCodeMode ? 'code' : 'case brief'}, then answer it on video below
                     </p>
                   </div>
                   <button
                     type="button"
                     disabled={curveballLoading || isBusy}
                     onClick={() => void handleGenerateCurveball()}
-                    className="px-4 py-2 text-[12px] font-medium bg-[#181817] text-[#F6F4EF] rounded-[2px] hover:bg-[#2F2E2C] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55"
+                    className="px-4 py-2 text-[12px] font-medium border border-white/[0.16] bg-[#0B0D11] text-[#F5F5F5] rounded-[6px] hover:border-[#C6FF4D]/55 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     {curveballLoading
                       ? 'Analyzing Draft…'
@@ -1100,17 +1101,24 @@ export function WorkspacePage() {
                 </div>
 
                 {curveballError && (
-                  <p className="p-3 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] font-mono text-[11.5px] text-[#7E2317]">
+                  <p className="p-3 border border-red-500/35 bg-red-950/45 rounded-[6px] font-mono text-[11.5px] text-red-200">
                     {curveballError}
                   </p>
                 )}
 
                 {curveballQuestion && (
-                  <div className="p-4 border border-[#1F513B] bg-[#EFF4F1] rounded-[2px] space-y-1">
-                    <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#1F513B]">
-                      Answer This On Video · Focus: {curveballFocus}
-                    </p>
-                    <p className="font-display text-[22px] leading-snug text-[#181817]">
+                  <div className="p-4 border border-[#C6FF4D]/30 bg-[#C6FF4D]/[0.06] rounded-[8px] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <p className="font-mono font-medium text-[#C6FF4D]">
+                        Focus: {curveballFocus}
+                      </p>
+                      {curveballSource && (
+                        <span className="font-mono text-[10.5px] text-[#A4A8B0]">
+                          {curveballSource === 'fallback' ? 'Track Prompt' : 'Live Generated'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[18px] sm:text-[19px] font-medium leading-snug text-[#F5F5F5]">
                       &ldquo;{curveballQuestion}&rdquo;
                     </p>
                   </div>
@@ -1118,18 +1126,18 @@ export function WorkspacePage() {
               </div>
 
               {/* Explanation + Video Evidence Grid */}
-              <div ref={explanationSectionRef} className="grid grid-cols-1 xl:grid-cols-12 gap-6 pt-1">
-                <div className="xl:col-span-6 space-y-2.5">
+              <div ref={explanationSectionRef} className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                <div className="xl:col-span-6 glass-panel rounded-[10px] p-4 sm:p-5 space-y-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <label
                       htmlFor="explain-fix-textarea"
-                      className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#181817]"
+                      className="text-[13px] font-semibold text-[#F5F5F5]"
                     >
-                      Human 1-Sentence Explanation (Required)
+                      Written Explanation (Required)
                     </label>
                     <span
                       className={`font-mono text-[11px] tabular-nums ${
-                        explanationReady ? 'text-[#1F513B] font-semibold' : 'text-[#5C5852]'
+                        explanationReady ? 'text-emerald-300' : 'text-[#A4A8B0]'
                       }`}
                     >
                       {explanationTrimmed.length}/15+ chars
@@ -1142,13 +1150,13 @@ export function WorkspacePage() {
                     onChange={(e) => setExplanation(e.target.value)}
                     placeholder={
                       isCodeMode
-                        ? 'In 1–2 sentences, explain the root cause and why your fix prevents failure.'
-                        : 'In 1–2 sentences, summarize the core trade-off behind your top recommendation.'
+                        ? 'Summarize the root cause and why your implementation resolves it'
+                        : 'Summarize the core trade-off behind your primary recommendation'
                     }
-                    className="w-full p-3.5 text-[13.5px] leading-[1.6] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[3px] text-[#181817] resize-y focus:bg-[#FDFCF9]"
+                    className="w-full p-3.5 text-[13px] leading-[1.6] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5] resize-y focus:outline-none focus:border-[#C6FF4D]/50"
                   />
-                  <p className="text-[12px] text-[#5C5852]">
-                    Hashed into your Stackable Proof-of-Work Transcript. Raw code and raw video stay private from public `/verify` pages.
+                  <p className="text-[12px] text-[#A4A8B0]">
+                    Hashed into your credential. Raw source code and video remain private from public verification pages
                   </p>
                 </div>
 
@@ -1161,15 +1169,15 @@ export function WorkspacePage() {
                 </div>
               </div>
 
-              {/* Sign-In Prompt Banner */}
+              {/* Sign-In Prompt */}
               {showSignInPrompt && !user && (
-                <div className="border-2 border-[#C83E2B] bg-[#FBECE9] rounded-[3px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="border border-amber-400/40 bg-amber-950/35 rounded-[10px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#7E2317]">
-                      Google Sign-In Required to Persist Transcript
+                    <p className="text-[13px] font-semibold text-amber-200">
+                      Sign in to persist your credential
                     </p>
-                    <p className="text-[13px] text-[#181817]">
-                      Sign in with Google so your ECDSA P-256 transcript, telemetry, and video evidence chunks save to Cloud Firestore.
+                    <p className="text-[12.5px] text-[#A4A8B0]">
+                      Sign in with Google so your ECDSA P-256 credential, process trace, and defense video save securely to Cloud Firestore
                     </p>
                   </div>
                   <button
@@ -1178,7 +1186,7 @@ export function WorkspacePage() {
                       await signInWithGoogle();
                       setShowSignInPrompt(false);
                     }}
-                    className="px-4 py-2 text-[12px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Sign in with Google
                   </button>
@@ -1186,21 +1194,21 @@ export function WorkspacePage() {
               )}
 
               {/* Readiness Checklist + Submit CTA */}
-              <div className="pt-5 border-t border-[#D6D1C7] flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="glass-panel rounded-[10px] px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 font-mono text-[11.5px]">
-                  <li className={draftReady ? 'text-[#1F513B] font-semibold' : 'text-[#5C5852]'}>
-                    {draftReady ? '✓' : '○'} {isCodeMode ? 'Code & Unit Tests' : 'Case Deliverable'}
+                  <li className={draftReady ? 'text-emerald-300' : 'text-[#A4A8B0]'}>
+                    {draftReady ? '✓' : '○'} {isCodeMode ? 'Implementation' : 'Case Brief'}
                   </li>
-                  <li className={explanationReady ? 'text-[#1F513B] font-semibold' : 'text-[#5C5852]'}>
-                    {explanationReady ? '✓' : '○'} 1-Sentence Explanation
+                  <li className={explanationReady ? 'text-emerald-300' : 'text-[#A4A8B0]'}>
+                    {explanationReady ? '✓' : '○'} Explanation
                   </li>
-                  <li className={curveballQuestion ? 'text-[#1F513B] font-semibold' : 'text-[#5C5852]'}>
+                  <li className={curveballQuestion ? 'text-emerald-300' : 'text-[#A4A8B0]'}>
                     {curveballQuestion ? '✓' : '○'} Defense Question
                   </li>
-                  <li className={videoEvidence ? 'text-[#1F513B] font-semibold' : 'text-[#5C5852]'}>
+                  <li className={videoEvidence ? 'text-emerald-300' : 'text-[#A4A8B0]'}>
                     {videoEvidence
-                      ? `✓ Video Proof (${Math.round(videoEvidence.byteLength / 1024)} KB)`
-                      : '○ Video Proof (recommended)'}
+                      ? `✓ Video (${Math.round(videoEvidence.byteLength / 1024)} KB)`
+                      : '○ Video (optional)'}
                   </li>
                 </ul>
 
@@ -1208,32 +1216,32 @@ export function WorkspacePage() {
                   type="button"
                   onClick={() => void handleSealAndSubmit()}
                   disabled={isBusy}
-                  className="px-6 py-3 text-[13px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] hover:bg-[#AD3423] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  className="px-6 py-2.5 text-[13px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
-                  {isBusy ? 'Sealing Transcript…' : 'Submit & Seal Transcript'}
+                  {isBusy ? 'Sealing Credential…' : 'Submit & Seal Credential'}
                 </button>
               </div>
 
               {/* Seal Stage Progress */}
               {sealStage !== 'idle' && (
-                <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-5 space-y-3">
+                <div className="glass-panel rounded-[10px] p-5 space-y-3">
                   <ol className="space-y-1.5 font-mono text-[11.5px]">
-                    <li className={sealStage === 'testing' ? 'text-[#C83E2B] font-semibold' : 'text-[#1F513B]'}>
-                      01 {isCodeMode ? 'Running unit tests in isolated Node VM' : 'Preparing written case for rubric evaluation'}
+                    <li className={sealStage === 'testing' ? 'text-[#C6FF4D]' : 'text-emerald-300'}>
+                      01 {isCodeMode ? 'Executing tests in isolated Node VM' : 'Preparing brief for rubric evaluation'}
                     </li>
-                    <li className={sealStage === 'hashing' ? 'text-[#C83E2B] font-semibold' : sealStage === 'testing' ? 'text-[#5C5852]' : 'text-[#1F513B]'}>
-                      02 Computing SHA-256 commitments (output, telemetry, defense, video)
+                    <li className={sealStage === 'hashing' ? 'text-[#C6FF4D]' : sealStage === 'testing' ? 'text-[#A4A8B0]' : 'text-emerald-300'}>
+                      02 Computing SHA-256 commitments
                     </li>
-                    <li className={sealStage === 'evaluating' ? 'text-[#C83E2B] font-semibold' : sealStage === 'error' ? 'text-[#C83E2B]' : sealStage === 'recording' || sealStage === 'done' ? 'text-[#1F513B]' : 'text-[#5C5852]'}>
-                      03 Grading &amp; signing receipt with ECDSA P-256 (/api/tee/evaluate)
+                    <li className={sealStage === 'evaluating' ? 'text-[#C6FF4D]' : sealStage === 'error' ? 'text-red-300' : sealStage === 'recording' || sealStage === 'done' ? 'text-emerald-300' : 'text-[#A4A8B0]'}>
+                      03 Signing credential with ECDSA P-256
                     </li>
-                    <li className={sealStage === 'recording' ? 'text-[#C83E2B] font-semibold' : sealStage === 'done' ? 'text-[#1F513B]' : 'text-[#5C5852]'}>
-                      04 Persisting immutable transcript &amp; video chunks to Cloud Firestore
+                    <li className={sealStage === 'recording' ? 'text-[#C6FF4D]' : sealStage === 'done' ? 'text-emerald-300' : 'text-[#A4A8B0]'}>
+                      04 Saving immutable credential to Cloud Firestore
                     </li>
                   </ol>
 
                   {sealError && (
-                    <div className="p-3 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] font-mono text-[12px] text-[#7E2317]">
+                    <div className="p-3 border border-red-500/35 bg-red-950/45 rounded-[6px] font-mono text-[12px] text-red-200">
                       {sealError}
                     </div>
                   )}

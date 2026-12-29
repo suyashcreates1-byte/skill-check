@@ -14,6 +14,15 @@ interface VideoEvidenceRecorderProps {
 
 const MAX_DURATION_SEC = 30;
 
+function notifyBackdropRecordingState(active: boolean) {
+  if (typeof document !== 'undefined') {
+    document.body.dataset.videoRecording = active ? 'true' : 'false';
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<boolean>('skillcheck:recording', { detail: active }));
+  }
+}
+
 function pickSupportedMimeType(): string {
   if (typeof MediaRecorder === 'undefined') return '';
   const candidates = [
@@ -75,10 +84,21 @@ export function VideoEvidenceRecorder({
     }
   }, []);
 
+  // Automatically pause/resume the Theatre.js deep-space loop during video recording
+  useEffect(() => {
+    notifyBackdropRecordingState(Boolean(recordingSource));
+    return () => {
+      if (recordingSource) {
+        notifyBackdropRecordingState(false);
+      }
+    };
+  }, [recordingSource]);
+
   useEffect(() => {
     return () => {
       clearTimer();
       stopTracks();
+      notifyBackdropRecordingState(false);
     };
   }, [clearTimer, stopTracks]);
 
@@ -145,7 +165,7 @@ export function VideoEvidenceRecorder({
   const startRecording = async (source: 'webcam' | 'screen') => {
     setError(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices) {
-      setError('Media recording is unavailable in this browser. Use the video upload fallback.');
+      setError('Media recording is unavailable in this browser. Use the video upload option.');
       return;
     }
 
@@ -200,7 +220,6 @@ export function VideoEvidenceRecorder({
         void finalizeBlob(blob, source, elapsedSec);
       };
 
-      // If user stops screen sharing via browser UI
       stream.getVideoTracks().forEach((track) => {
         track.onended = () => {
           if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -252,31 +271,31 @@ export function VideoEvidenceRecorder({
   };
 
   return (
-    <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-4 sm:p-5 space-y-3.5">
+    <div className="glass-panel rounded-[10px] p-4 sm:p-5 space-y-3.5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#181817]">
-          Video Walkthrough Proof (15–30s)
+        <p className="text-[13px] font-semibold text-[#F5F5F5]">
+          Video Defense (15–30s)
         </p>
-        <span className="font-mono text-[10.5px] text-[#5C5852]">
+        <span className="font-mono text-[11px] text-[#A4A8B0] tabular-nums">
           {value
             ? `${Math.round(value.byteLength / 1024)} KB · ${value.durationSec || 0}s · ${value.source.toUpperCase()}`
             : 'Optional · Max 3.5 MB'}
         </span>
       </div>
 
-      <p className="text-[12.5px] leading-relaxed text-[#5C5852]">
-        Record a brief webcam or screen walkthrough explaining your fix. Bytes are hashed with SHA-256, chunked in Firestore for Human Reviewers, and cross-checked by the grading API. Never exposed on public receipts.
+      <p className="text-[12.5px] leading-relaxed text-[#A4A8B0]">
+        Record a short webcam or screen walkthrough defending your work. Video bytes are hashed with SHA-256 and kept strictly private from public credentials.
       </p>
 
       {recordingSource ? (
-        <div className="border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="font-mono text-[12px] text-[#7E2317] tabular-nums">
-            RECORDING {recordingSource.toUpperCase()} · AUTO-STOP IN 00:{String(secondsLeft).padStart(2, '0')}
+        <div className="border border-red-500/40 bg-red-950/45 rounded-[8px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="font-mono text-[12px] text-red-200 tabular-nums">
+            RECORDING {recordingSource.toUpperCase()} · AUTO-STOP 00:{String(secondsLeft).padStart(2, '0')}
           </div>
           <button
             type="button"
             onClick={stopRecording}
-            className="px-3.5 py-1.5 text-[12px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] cursor-pointer"
+            className="px-3.5 py-1.5 text-[12px] font-semibold bg-red-500 text-white rounded-[6px] hover:bg-red-400 cursor-pointer"
           >
             Stop &amp; Preview
           </button>
@@ -286,9 +305,9 @@ export function VideoEvidenceRecorder({
           <video
             src={value.previewUrl}
             controls
-            className="w-full max-h-[240px] bg-[#181817] border border-[#D6D1C7] rounded-[2px]"
+            className="w-full max-h-[240px] bg-black border border-white/[0.1] rounded-[6px]"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#5C5852]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#A4A8B0]">
             <span className="truncate" title={value.videoHashSha256}>
               SHA-256: {value.videoHashSha256.slice(0, 16)}…{value.videoHashSha256.slice(-8)}
             </span>
@@ -296,7 +315,7 @@ export function VideoEvidenceRecorder({
               type="button"
               disabled={disabled}
               onClick={handleRemove}
-              className="px-2.5 py-1 border border-[#D6D1C7] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:border-[#C83E2B] hover:text-[#C83E2B] cursor-pointer disabled:opacity-50"
+              className="px-2.5 py-1 border border-white/[0.12] bg-[#0B0D11] text-[#F5F5F5] rounded-[6px] hover:border-red-400/60 hover:text-red-300 cursor-pointer disabled:opacity-50"
             >
               Retake / Remove
             </button>
@@ -308,7 +327,7 @@ export function VideoEvidenceRecorder({
             type="button"
             disabled={disabled || processing}
             onClick={() => void startRecording('webcam')}
-            className="px-3.5 py-2 text-[12px] font-medium border border-[#181817] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:bg-[#ECE8DF] transition-colors cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2 text-[12px] font-medium border border-white/[0.14] bg-[#0B0D11] text-[#F5F5F5] rounded-[6px] hover:border-[#C6FF4D]/50 transition-colors cursor-pointer disabled:opacity-50"
           >
             Record Webcam + Mic
           </button>
@@ -316,7 +335,7 @@ export function VideoEvidenceRecorder({
             type="button"
             disabled={disabled || processing}
             onClick={() => void startRecording('screen')}
-            className="px-3.5 py-2 text-[12px] font-medium border border-[#181817] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:bg-[#ECE8DF] transition-colors cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2 text-[12px] font-medium border border-white/[0.14] bg-[#0B0D11] text-[#F5F5F5] rounded-[6px] hover:border-[#C6FF4D]/50 transition-colors cursor-pointer disabled:opacity-50"
           >
             Record Screen + Mic
           </button>
@@ -324,9 +343,9 @@ export function VideoEvidenceRecorder({
             type="button"
             disabled={disabled || processing}
             onClick={() => fileInputRef.current?.click()}
-            className="px-3.5 py-2 text-[12px] font-medium border border-[#D6D1C7] bg-[#ECE8DF]/70 text-[#181817] rounded-[2px] hover:border-[#181817] transition-colors cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2 text-[12px] font-medium border border-white/[0.1] bg-white/[0.04] text-[#A4A8B0] rounded-[6px] hover:text-[#F5F5F5] hover:border-white/[0.22] transition-colors cursor-pointer disabled:opacity-50"
           >
-            {processing ? 'Processing…' : 'Upload Short Video (.webm / .mp4)'}
+            {processing ? 'Processing…' : 'Upload Short Video'}
           </button>
           <input
             ref={fileInputRef}
@@ -339,7 +358,7 @@ export function VideoEvidenceRecorder({
       )}
 
       {error && (
-        <div className="p-3 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] text-[12px] text-[#7E2317]">
+        <div className="p-3 border border-red-500/35 bg-red-950/40 rounded-[6px] text-[12px] text-red-200">
           {error}
         </div>
       )}

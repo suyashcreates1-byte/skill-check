@@ -1,15 +1,17 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import { useSession } from '../context/SessionContext';
 import { SKILL_DOMAINS, type SkillDomain } from '../types/skillcheck';
+import { DeepSpaceBackdrop } from './DeepSpaceBackdrop';
 import { DomainSelectorModal } from './DomainSelectorModal';
 
 const NAV_ITEMS = [
   { to: '/workspace', label: 'Workspace' },
-  { to: '/verify', label: 'Verify Receipt' },
-  { to: '/campus-match', label: 'Campus Match' },
-  { to: '/review', label: 'Reviewer Desk' },
-  { to: '/roi', label: 'Education ROI' },
+  { to: '/verify', label: 'Verify' },
+  { to: '/campus-match', label: 'Match' },
+  { to: '/review', label: 'Review' },
+  { to: '/roi', label: 'ROI' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -20,58 +22,125 @@ export function Layout({ children }: { children: ReactNode }) {
     domainUpdating,
     isReviewerVerified,
     authError,
-    firebaseStatus,
-    filteredCurricula,
-    filteredOpportunities,
     signInWithGoogle,
     signOutUser,
     selectDomain,
     clearAuthError,
   } = useSession();
 
-  const firebaseLabel =
-    firebaseStatus === 'connected'
-      ? 'CONNECTED'
-      : firebaseStatus === 'checking'
-        ? 'CHECKING'
-        : firebaseStatus === 'offline'
-          ? 'OFFLINE'
-          : 'DEGRADED';
-
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F4EF] text-[#181817]">
-      <DomainSelectorModal />
+    <div className="min-h-screen flex flex-col bg-[#08090B] text-[#F5F5F5] relative">
+      <DeepSpaceBackdrop />
 
-      {/* Editorial Masthead */}
-      <header className="border-b border-[#D6D1C7] bg-[#F6F4EF]">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-8 h-[68px] sm:h-[72px] flex items-center justify-between gap-3 sm:gap-5">
-          {/* Brand Mark */}
-          <Link
-            to="/"
-            className="flex flex-col justify-center shrink-0 focus-visible:outline-offset-4"
-          >
-            <span className="font-mono text-[14px] sm:text-[15px] font-semibold tracking-[0.14em] sm:tracking-[0.18em] text-[#181817] leading-none">
-              SKILLCHECK
-            </span>
-            <span className="hidden xl:block font-mono text-[9px] tracking-[0.11em] text-[#5C5852] mt-1.5 whitespace-nowrap leading-none">
-              STACKABLE PROOF-OF-WORK TRANSCRIPTS
-            </span>
-          </Link>
+      <div className="relative z-10 min-h-screen flex flex-col">
+        <DomainSelectorModal />
 
-          {/* 5 Product Navigation Links */}
+        {/* Sticky Dark Glass Navigation Bar */}
+        <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#08090B]/80 backdrop-blur-md">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
+            {/* Brand Mark */}
+            <Link
+              to="/"
+              className="flex items-center gap-2.5 shrink-0 focus-visible:outline-offset-4 whitespace-nowrap"
+            >
+              <span className="w-7 h-7 rounded-[6px] border border-[#C6FF4D]/40 bg-[#C6FF4D]/10 flex items-center justify-center text-[#C6FF4D]">
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#F5F5F5]">
+                SkillCheck
+              </span>
+            </Link>
+
+            {/* Primary Navigation */}
+            <nav
+              aria-label="Primary"
+              className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#A4A8B0]"
+            >
+              {NAV_ITEMS.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    `whitespace-nowrap shrink-0 py-1 border-b transition-colors duration-150 ${
+                      isActive
+                        ? 'text-[#F5F5F5] border-[#C6FF4D]'
+                        : 'border-transparent hover:text-[#F5F5F5]'
+                    }`
+                  }
+                >
+                  {item.label}
+                </NavLink>
+              ))}
+            </nav>
+
+            {/* Right Controls: Switch Domain + Auth */}
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              <label className="sr-only" htmlFor="header-domain-switcher">
+                Switch Domain
+              </label>
+              <select
+                id="header-domain-switcher"
+                aria-label="Switch Domain"
+                disabled={domainUpdating}
+                value={selectedDomain}
+                onChange={(e) => void selectDomain(e.target.value as SkillDomain)}
+                className="px-2.5 py-1.5 text-[12px] font-medium border border-white/[0.1] bg-[#111318]/90 text-[#F5F5F5] rounded-[6px] hover:border-white/[0.22] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {SKILL_DOMAINS.map((domain) => (
+                  <option key={domain} value={domain}>
+                    {domain}
+                  </option>
+                ))}
+              </select>
+
+              {user ? (
+                <>
+                  <span className="hidden xl:inline text-[12px] text-[#A4A8B0] max-w-[130px] truncate">
+                    {profile?.displayName || user.displayName || 'Account'}
+                  </span>
+                  <span
+                    className={`hidden sm:inline font-mono text-[10px] font-medium tracking-[0.06em] uppercase px-2 py-1 rounded-[4px] border whitespace-nowrap ${
+                      isReviewerVerified
+                        ? 'border-[#C6FF4D]/35 bg-[#C6FF4D]/10 text-[#C6FF4D]'
+                        : 'border-white/[0.1] bg-white/[0.04] text-[#A4A8B0]'
+                    }`}
+                  >
+                    {isReviewerVerified ? 'Reviewer' : 'Member'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void signOutUser()}
+                    className="px-3 py-1.5 text-[12px] font-medium border border-white/[0.12] bg-[#111318]/80 text-[#F5F5F5] rounded-[6px] hover:border-white/[0.28] hover:bg-[#191C24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Sign Out
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void signInWithGoogle()}
+                  className="px-3.5 sm:px-4 py-1.5 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Sign In
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Mobile Navigation Row */}
           <nav
-            aria-label="Primary"
-            className="hidden lg:flex items-center gap-5 xl:gap-6 text-[13px] font-medium text-[#5C5852]"
+            aria-label="Mobile"
+            className="md:hidden border-t border-white/[0.08] px-4 sm:px-8 py-2 flex items-center gap-5 overflow-x-auto text-[12px] font-medium text-[#A4A8B0]"
           >
             {NAV_ITEMS.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
-                  `whitespace-nowrap shrink-0 py-1 border-b transition-colors ${
+                  `whitespace-nowrap shrink-0 py-0.5 border-b ${
                     isActive
-                      ? 'text-[#181817] border-[#C83E2B]'
-                      : 'border-transparent hover:text-[#181817] hover:border-[#D6D1C7]'
+                      ? 'text-[#F5F5F5] border-[#C6FF4D]'
+                      : 'border-transparent hover:text-[#F5F5F5]'
                   }`
                 }
               >
@@ -79,115 +148,55 @@ export function Layout({ children }: { children: ReactNode }) {
               </NavLink>
             ))}
           </nav>
+        </header>
 
-          {/* Right Domain Switcher & Auth Controls */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            {/* Quick Switch Domain dropdown for judges & multi-disciplinary learners */}
-            <label className="sr-only" htmlFor="header-domain-switcher">
-              Switch Domain
-            </label>
-            <select
-              id="header-domain-switcher"
-              aria-label="Switch Domain"
-              disabled={domainUpdating}
-              value={selectedDomain}
-              onChange={(e) => void selectDomain(e.target.value as SkillDomain)}
-              className="px-2 sm:px-2.5 py-1.5 font-mono text-[10.5px] sm:text-[11px] font-medium border border-[#D6D1C7] bg-[#ECE8DF] text-[#181817] rounded-[2px] hover:border-[#181817] cursor-pointer disabled:opacity-60"
-            >
-              {SKILL_DOMAINS.map((domain) => (
-                <option key={domain} value={domain}>
-                  {domain}
-                </option>
-              ))}
-            </select>
-
-            {user ? (
-              <>
-                <span className="hidden xl:inline text-[12px] font-medium text-[#181817] max-w-[120px] truncate">
-                  {profile?.displayName || user.displayName || 'User'}
-                </span>
-                <span
-                  className={`hidden sm:inline font-mono text-[9.5px] font-semibold tracking-[0.08em] uppercase px-2 py-1 border rounded-[2px] whitespace-nowrap ${
-                    isReviewerVerified
-                      ? 'border-[#C83E2B] bg-[#FBECE9] text-[#C83E2B]'
-                      : 'border-[#D6D1C7] bg-[#FBFAF6] text-[#5C5852]'
-                  }`}
-                >
-                  {isReviewerVerified ? 'Reviewer' : 'Student'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void signOutUser()}
-                  className="px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-[12px] font-medium border border-[#D6D1C7] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:border-[#181817] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Sign Out
-                </button>
-              </>
-            ) : (
+        {/* Auth Error Banner */}
+        {authError && (
+          <div className="border-b border-red-500/35 bg-red-950/50 backdrop-blur-md">
+            <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-2.5 flex items-center justify-between gap-4 text-[12px] text-red-200">
+              <span>{authError}</span>
               <button
                 type="button"
-                onClick={() => void signInWithGoogle()}
-                className="px-3.5 sm:px-4 py-2 text-[12px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] hover:bg-[#AD3423] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={clearAuthError}
+                className="font-mono text-[11px] underline cursor-pointer shrink-0 hover:text-white"
               >
-                Sign in with Google
+                Dismiss
               </button>
-            )}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Tablet & Mobile navigation row */}
-        <nav
-          aria-label="Mobile"
-          className="lg:hidden border-t border-[#D6D1C7] px-4 sm:px-8 py-2.5 flex items-center gap-5 overflow-x-auto text-[12px] font-medium text-[#5C5852]"
-        >
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                `whitespace-nowrap shrink-0 py-0.5 border-b ${
-                  isActive
-                    ? 'text-[#181817] border-[#C83E2B]'
-                    : 'border-transparent hover:text-[#181817]'
-                }`
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-      </header>
+        {/* Main Content */}
+        <main className="flex-1 w-full">{children}</main>
 
-      {/* Auth Error Banner */}
-      {authError && (
-        <div className="border-b border-[#C83E2B] bg-[#FBECE9]">
-          <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-2.5 flex items-center justify-between gap-4 text-[12px] text-[#7E2317]">
-            <span>{authError}</span>
-            <button
-              type="button"
-              onClick={clearAuthError}
-              className="font-mono text-[11px] underline cursor-pointer shrink-0"
-            >
-              Dismiss
-            </button>
+        {/* Clean Minimal Footer */}
+        <footer className="border-t border-white/[0.08] bg-[#08090B]/70 backdrop-blur-md mt-20">
+          <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-[12px] text-[#A4A8B0]">
+            <p className="flex items-center gap-2">
+              <span className="font-semibold text-[#F5F5F5]">SkillCheck</span>
+              <span aria-hidden="true">·</span>
+              <span>Tamper-evident proof-of-work credentials</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-5">
+              <Link to="/workspace" className="hover:text-[#F5F5F5] transition-colors">
+                Workspace
+              </Link>
+              <Link to="/verify" className="hover:text-[#F5F5F5] transition-colors">
+                Verify
+              </Link>
+              <Link to="/campus-match" className="hover:text-[#F5F5F5] transition-colors">
+                Match
+              </Link>
+              <Link to="/review" className="hover:text-[#F5F5F5] transition-colors">
+                Review
+              </Link>
+              <Link to="/roi" className="hover:text-[#F5F5F5] transition-colors">
+                ROI
+              </Link>
+            </div>
           </div>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <main className="flex-1 w-full">{children}</main>
-
-      {/* Editorial Footer */}
-      <footer className="border-t border-[#D6D1C7] bg-[#F6F4EF] mt-16">
-        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <p className="font-mono text-[11px] tracking-[0.06em] text-[#5C5852] tabular-nums">
-            FIRESTORE: {firebaseLabel} · TRACK: {selectedDomain.toUpperCase()} · CHECKS: {filteredCurricula.length} · ROLES: {filteredOpportunities.length}
-          </p>
-          <p className="font-mono text-[11px] text-[#5C5852]">
-            SkillCheck · Stackable Proof-of-Work Transcript Ledger
-          </p>
-        </div>
-      </footer>
+        </footer>
+      </div>
     </div>
   );
 }

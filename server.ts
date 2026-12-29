@@ -1785,22 +1785,61 @@ async function startServer() {
     }
   });
 
-  // Layer 3 — Defense Proof: generate 1 targeted follow-up curveball question
-  app.post('/api/workspace/curveball', async (req, res) => {
-    const ai = createGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured on the server for defense curveball questions.',
-      });
-      return;
+  function buildFallbackCurveball(
+    domain: string,
+    checkType: 'code_and_video' | 'case_and_video',
+    challengeTitle: string,
+    submissionText: string
+  ): { question: string; focusArea: string } {
+    const fnMatch = submissionText.match(/function\s+([a-zA-Z0-9_]+)/);
+    const fnName = fnMatch?.[1] || 'your solution';
+    const d = domain.toLowerCase();
+
+    if (checkType === 'code_and_video') {
+      if (d === 'biology' || challengeTitle.toLowerCase().includes('sequence') || challengeTitle.toLowerCase().includes('gc')) {
+        return {
+          question: `In ${fnName}, how would your GC-content ratio and stop-codon check behave if a read contained lowercase bases, only ambiguous N characters, or a quality score of exactly 25?`,
+          focusArea: 'Sequence Edge Cases',
+        };
+      }
+      if (d === 'technology' || challengeTitle.toLowerCase().includes('cosine') || challengeTitle.toLowerCase().includes('vector')) {
+        return {
+          question: `In ${fnName}, what happens if an upstream pipeline passes empty arrays, mismatched lengths, or a zero-magnitude vector with NaN values—and why did you choose that guard strategy?`,
+          focusArea: 'Numerical Edge Cases',
+        };
+      }
+      return {
+        question: `In ${fnName}, which single boundary or malformed input is most likely to break your current logic in production, and how would you verify the fix?`,
+        focusArea: 'Boundary Handling',
+      };
     }
 
+    if (d === 'commerce') {
+      return {
+        question: `Which single assumption or success metric in your "${challengeTitle}" plan would fail first in a real 30-day pilot, and how would you adjust your recommendation if it did?`,
+        focusArea: 'Trade-Off & Metrics',
+      };
+    }
+    if (d === 'arts') {
+      return {
+        question: `In your "${challengeTitle}" critique, which usability or accessibility issue did you deliberately deprioritize, and what user-testing signal would change your priority order?`,
+        focusArea: 'UX Priority Trade-Off',
+      };
+    }
+    return {
+      question: `What is the riskiest assumption behind your "${challengeTitle}" deliverable, and what concrete metric would tell you within two weeks whether to pivot?`,
+      focusArea: 'Decision Trade-Off',
+    };
+  }
+
+  // Layer 3 — Defense Proof: generate 1 targeted follow-up curveball question
+  app.post('/api/workspace/curveball', async (req, res) => {
     const body = req.body as Record<string, unknown> | undefined;
     const challengeTitle = typeof body?.challengeTitle === 'string' ? body.challengeTitle.trim().slice(0, 160) : '';
     const domain = typeof body?.domain === 'string' ? body.domain.trim().slice(0, 80) : '';
-    const checkType = body?.checkType === 'case_and_video' ? 'case_and_video' : 'code_and_video';
-    const taskBrief = typeof body?.taskBrief === 'string' ? body.taskBrief.trim().slice(0, 2000) : '';
-    const submissionText = typeof body?.submissionText === 'string' ? body.submissionText.trim().slice(0, 10000) : '';
+    const checkType: 'code_and_video' | 'case_and_video' =
+      body?.checkType === 'case_and_video' ? 'case_and_video' : 'code_and_video';
+    const submissionText = typeof body?.submissionText === 'string' ? body.submissionText.trim().slice(0, 6000) : '';
 
     if (!challengeTitle || submissionText.length < 20) {
       res.status(400).json({
@@ -1809,60 +1848,108 @@ async function startServer() {
       return;
     }
 
+    const ai = createGeminiClient();
+    if (!ai) {
+      console.warn('[curveball] GEMINI_API_KEY not configured; returning domain-specific fallback.');
+      const fallback = buildFallbackCurveball(domain, checkType, challengeTitle, submissionText);
+      res.json({
+        ...fallback,
+        source: 'fallback',
+        curveballHashSha256: sha256Hex(fallback.question),
+      });
+      return;
+    }
+
+    const snippet = submissionText.slice(0, 2200);
     const prompt = [
-      `You are a fair, sharp technical or domain interviewer conducting a 25-second live defense check.`,
-      `Domain: ${domain}`,
-      `Task: ${challengeTitle} (${checkType === 'case_and_video' ? 'Case / Critique' : 'Code Implementation'})`,
-      taskBrief ? `Brief: ${taskBrief}` : '',
-      `Student's Actual Work:\n"""\n${submissionText}\n"""`,
-      `Write ONE specific, concise follow-up "curveball" question (max 32 words) referencing a concrete detail, edge case, or trade-off in the student's actual work above. Do NOT ask a generic question.`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+      `Domain: ${domain || 'General'} | Task: ${challengeTitle} (${checkType === 'case_and_video' ? 'Case Brief' : 'Code'})`,
+      `Submission:\n${snippet}`,
+      `Ask 1 specific follow-up defense question referencing a real detail, edge case, or trade-off above.`,
+    ].join('\n\n');
+
+    const startedAt = Date.now();
+    const abortController = new AbortController();
+    const abortTimer = setTimeout(() => abortController.abort(), 10000);
 
     try {
-      const interaction = await runWithTimeout(
-        ai.interactions.create({
-          model: 'gemini-helium',
-          input: prompt,
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                question: { type: 'string', description: 'One concise defense question referencing the student work.' },
-                focusArea: { type: 'string', description: '2-4 word label for what this question tests.' },
+      const interaction = await Promise.race([
+        ai.interactions.create(
+          {
+            model: 'gemini-3.5-flash-lite',
+            input: prompt,
+            system_instruction:
+              'You are a sharp technical/domain interviewer. Return JSON with "question" (one concise follow-up question, max 28 words, no fluff) and "focusArea" (2-3 word label).',
+            store: false,
+            generation_config: {
+              thinking_level: 'minimal',
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  question: { type: 'string' },
+                  focusArea: { type: 'string' },
+                },
+                required: ['question', 'focusArea'],
               },
-              required: ['question', 'focusArea'],
             },
           },
+          { signal: abortController.signal }
+        ),
+        new Promise<never>((_, reject) => {
+          abortController.signal.addEventListener(
+            'abort',
+            () => reject(new Error('Gemini curveball call timed out after 10s')),
+            { once: true }
+          );
         }),
-        15000,
-        'Defense question generation timed out after 15s. Please retry.'
-      );
+      ]);
 
       const rawText = interaction.output_text?.trim() || '';
       if (!rawText) {
-        res.status(502).json({ error: 'Gemini returned an empty defense question.' });
-        return;
+        throw new Error('Gemini returned empty output_text for curveball question.');
       }
       const parsed = JSON.parse(rawText) as { question?: unknown; focusArea?: unknown };
+      const question =
+        typeof parsed.question === 'string' && parsed.question.trim()
+          ? parsed.question.trim().slice(0, 600)
+          : '';
+      const focusArea =
+        typeof parsed.focusArea === 'string' && parsed.focusArea.trim()
+          ? parsed.focusArea.trim().slice(0, 60)
+          : 'Defense Check';
+
+      if (!question) {
+        throw new Error('Gemini JSON response lacked a non-empty "question" field.');
+      }
+
+      console.info(`[curveball] Gemini responded in ${Date.now() - startedAt}ms`);
       res.json({
-        question:
-          typeof parsed.question === 'string' && parsed.question.trim()
-            ? parsed.question.trim().slice(0, 600)
-            : 'Walk through the single most important edge case your submission handles and what would break if it were removed.',
-        focusArea:
-          typeof parsed.focusArea === 'string' && parsed.focusArea.trim()
-            ? parsed.focusArea.trim().slice(0, 60)
-            : 'Edge-Case Defense',
+        question,
+        focusArea,
+        source: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        curveballHashSha256: sha256Hex(question),
       });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to generate defense question right now.',
+      const errObj = err as { status?: unknown; code?: unknown; name?: unknown; message?: unknown };
+      console.error('[curveball] Gemini failed — using domain fallback:', {
+        elapsedMs: Date.now() - startedAt,
+        name: errObj?.name,
+        status: errObj?.status,
+        code: errObj?.code,
+        message: err instanceof Error ? err.message : String(err),
       });
+      const fallback = buildFallbackCurveball(domain, checkType, challengeTitle, submissionText);
+      res.json({
+        ...fallback,
+        source: 'fallback',
+        curveballHashSha256: sha256Hex(fallback.question),
+      });
+    } finally {
+      clearTimeout(abortTimer);
     }
   });
 

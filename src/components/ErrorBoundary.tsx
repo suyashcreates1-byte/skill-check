@@ -29,21 +29,21 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#F6F4EF] text-[#181817] flex items-center justify-center px-6">
-          <div className="max-w-lg w-full border border-[#D6D1C7] bg-[#FBFAF6] p-8 rounded-[3px]">
-            <p className="font-mono text-[11px] tracking-[0.12em] uppercase text-[#C83E2B] mb-2">
+        <div className="min-h-screen bg-[#08090B] text-[#F5F5F5] flex items-center justify-center px-6">
+          <div className="max-w-lg w-full border border-white/[0.1] bg-[#111318] p-8 rounded-[10px]">
+            <p className="font-mono text-[11px] tracking-[0.1em] uppercase text-red-400 mb-2">
               Runtime Exception
             </p>
-            <h1 className="font-display text-3xl text-[#181817] mb-3">
-              Something interrupted this sheet.
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#F5F5F5] mb-3">
+              Something interrupted this view
             </h1>
-            <p className="text-sm text-[#5C5852] leading-relaxed mb-6 break-words">
+            <p className="text-sm text-[#A4A8B0] leading-relaxed mb-6 break-words">
               {this.state.errorMessage}
             </p>
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, errorMessage: '' })}
-              className="px-4 py-2 text-xs font-medium bg-[#181817] text-[#F6F4EF] rounded-[2px] hover:bg-[#2d2c2a] transition-colors"
+              className="px-4 py-2 text-xs font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors cursor-pointer"
             >
               Reset View
             </button>

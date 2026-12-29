@@ -39,7 +39,6 @@ export const FLAGSHIP_CURRICULA: Omit<Curriculum, 'createdByUid'>[] = [
     taskBrief:
       'Your retrieval service crashes with NaN scores when comparing sparse user-query vectors against cached document embeddings. Implement cosineSimilarity(vecA, vecB) so it safely returns a float in [-1, 1], handles zero-magnitude vectors by returning 0, rejects mismatched dimensions cleanly by throwing an Error, and skips NaN/non-finite entries or throws on invalid lengths.',
     starterCode: `export function cosineSimilarity(vecA, vecB) {
-  // BUG: missing dimension guard, zero-vector guard, and non-finite validation
   let dot = 0;
   let magA = 0;
   let magB = 0;
@@ -130,7 +129,6 @@ export const FLAGSHIP_CURRICULA: Omit<Curriculum, 'createdByUid'>[] = [
     taskBrief:
       'A wet-lab amplicon export mixes lowercase bases, ambiguous N characters, and low-quality reads. Implement analyzeSequences(records, minGcRatio = 0.4) that accepts [{ id, sequence, quality }] and returns only valid reads where quality >= 25 and computed GC ratio (excluding N/non-ATCG bases) meets minGcRatio. Each returned item must include { id, gcContent, hasStopCodon } rounded to 2 decimal places (gcContent in 0..1) and sorted by gcContent descending.',
     starterCode: `export function analyzeSequences(records, minGcRatio = 0.4) {
-  // BUG: does not normalize case, ignores N bases in denominator, skips quality filter, and leaves unsorted
   return records.map((rec) => {
     const seq = rec.sequence || '';
     const gcCount = (seq.match(/[GC]/g) || []).length;

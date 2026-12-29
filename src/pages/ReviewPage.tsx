@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import {
   verifyReceiptWithWebCrypto,
   type ReceiptVerificationSteps,
@@ -37,19 +38,25 @@ function formatClock(totalSeconds: number) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function statusBadgeStyle(status: ApplicationStatus) {
-  if (status === 'approved') return 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]';
-  if (status === 'revision_requested') return 'border-[#9A6B16] bg-[#FAF4E8] text-[#7A520D]';
-  if (status === 'rejected') return 'border-[#C83E2B] bg-[#FBECE9] text-[#7E2317]';
-  return 'border-[#181817] bg-[#ECE8DF] text-[#181817]';
+function statusPillClass(status: ApplicationStatus) {
+  if (status === 'approved') return 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300';
+  if (status === 'revision_requested') return 'border-amber-400/35 bg-amber-500/12 text-amber-300';
+  if (status === 'rejected') return 'border-red-400/35 bg-red-500/12 text-red-300';
+  return 'border-white/[0.16] bg-white/[0.06] text-[#F5F5F5]';
 }
 
 function statusLabel(status: ApplicationStatus) {
-  if (status === 'approved') return 'APPROVED';
-  if (status === 'revision_requested') return 'REVISION REQUESTED';
-  if (status === 'rejected') return 'REJECTED';
-  return 'PENDING HUMAN REVIEW';
+  if (status === 'approved') return 'Approved';
+  if (status === 'revision_requested') return 'Revision Requested';
+  if (status === 'rejected') return 'Rejected';
+  return 'Pending Review';
 }
+
+// Required Starter-Tier Firestore reviewer allowlist
+const STARTER_TIER_REVIEWER_EMAILS = new Set([
+  'suyash.creates1@gmail.com',
+  'judge@skillcheck.demo',
+]);
 
 function isPermissionDeniedError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
@@ -74,7 +81,6 @@ export function ReviewPage() {
     addSessionCurriculum,
   } = useSession();
 
-  // Invite gate state
   const [inviteCode, setInviteCode] = useState('');
   const [claimingAccess, setClaimingAccess] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -86,7 +92,6 @@ export function ReviewPage() {
   const [queueError, setQueueError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Selected dossier state
   const [selectedAppId, setSelectedAppId] = useState<string>('');
   const [dossierLoading, setDossierLoading] = useState(false);
   const [dossierReceipt, setDossierReceipt] = useState<SkillReceipt | null>(null);
@@ -97,10 +102,8 @@ export function ReviewPage() {
   const [rubricNotes, setRubricNotes] = useState('');
   const [submittingVerdict, setSubmittingVerdict] = useState(false);
 
-  // Flagship catalog initializer
   const [initializing, setInitializing] = useState(false);
 
-  // AI Custom Role Generator form state
   const [genRoleTitle, setGenRoleTitle] = useState('');
   const [genDomain, setGenDomain] = useState<SkillDomain>('Technology');
   const [genCheckType, setGenCheckType] = useState<CheckType>('code_and_video');
@@ -108,23 +111,33 @@ export function ReviewPage() {
   const [generatedPreview, setGeneratedPreview] = useState<Curriculum | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
 
-  // Custom Opportunity form state
   const [opTitle, setOpTitle] = useState('');
   const [opOrg, setOpOrg] = useState('');
-  const [opType, setOpType] = useState('Hackathon Team');
+  const [opType, setOpType] = useState('Paid Campus Lab Assistant');
   const [opTrack, setOpTrack] = useState<SkillDomain>('Technology');
   const [opDomain, setOpDomain] = useState('Technology');
   const [opMinScore, setOpMinScore] = useState(75);
   const [opStipend, setOpStipend] = useState('');
-  const [opLocation, setOpLocation] = useState('Hybrid · Campus');
+  const [opLocation, setOpLocation] = useState('Hybrid');
   const [opDescription, setOpDescription] = useState('');
   const [creatingOpp, setCreatingOpp] = useState(false);
 
   const hasCustomClaim = tokenClaimRole === 'reviewer';
+  const isAllowlistedEmail = Boolean(
+    user?.emailVerified &&
+      user.email &&
+      STARTER_TIER_REVIEWER_EMAILS.has(user.email.toLowerCase())
+  );
+  const hasFirestoreReviewerAccess = hasCustomClaim || isAllowlistedEmail;
 
   const loadQueue = useCallback(async () => {
     if (!user || !isReviewerVerified) {
       setApplications([]);
+      return;
+    }
+    if (!hasFirestoreReviewerAccess) {
+      setApplications([]);
+      setQueueError(null);
       return;
     }
     setLoadingQueue(true);
@@ -138,7 +151,7 @@ export function ReviewPage() {
     } catch (err) {
       if (isPermissionDeniedError(err) && !hasCustomClaim) {
         setQueueError(
-          'Firestore denied queue read because this Firebase Auth token does not carry the persistent role="reviewer" custom claim. You can still generate and preview custom role blueprints in Tab 2.'
+          'Firestore denied queue read. On the Starter Tier, queue reads and verdict writes require an allowlisted reviewer email or a persistent role="reviewer" custom claim.'
         );
       } else {
         setQueueError(
@@ -148,13 +161,12 @@ export function ReviewPage() {
     } finally {
       setLoadingQueue(false);
     }
-  }, [user, isReviewerVerified, selectedAppId, hasCustomClaim]);
+  }, [user, isReviewerVerified, hasFirestoreReviewerAccess, selectedAppId, hasCustomClaim]);
 
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
 
-  // Keep checkType aligned sensibly when domain changes in generator
   const handleGenDomainChange = (next: SkillDomain) => {
     setGenDomain(next);
     setGenCheckType(next === 'Technology' || next === 'Biology' ? 'code_and_video' : 'case_and_video');
@@ -164,7 +176,7 @@ export function ReviewPage() {
     e.preventDefault();
     const cleaned = inviteCode.trim();
     if (!cleaned) {
-      setInviteError('Enter the recruiter or judge invite code.');
+      setInviteError('Enter your recruiter invite code.');
       return;
     }
     setClaimingAccess(true);
@@ -175,7 +187,7 @@ export function ReviewPage() {
       setNotice(
         res.customClaimsApplied
           ? 'Reviewer access verified with persistent Firebase Auth custom claim.'
-          : 'Recruiter / Judge invite code verified for this session.'
+          : 'Reviewer invite code verified for this session.'
       );
     } catch (err) {
       setInviteError(err instanceof Error ? err.message : 'Unable to verify invite code.');
@@ -201,7 +213,6 @@ export function ReviewPage() {
 
   const isSelfApplication = Boolean(user && selectedApp && selectedApp.applicantUid === user.uid);
 
-  // Load 4-part evidence dossier whenever selected application changes
   useEffect(() => {
     if (!selectedApp) {
       setDossierReceipt(null);
@@ -322,12 +333,12 @@ export function ReviewPage() {
       const res = await initializeFlagshipCatalog(user.uid);
       await refreshCatalogs();
       setNotice(
-        `Initialized ${res.curriculaCreated} flagship curriculum blueprint(s) and ${res.opportunitiesCreated} opportunity role(s) in Cloud Firestore.`
+        `Initialized ${res.curriculaCreated} curriculum blueprint(s) and ${res.opportunitiesCreated} opportunity role(s) in Cloud Firestore.`
       );
     } catch (err) {
       if (isPermissionDeniedError(err) && !hasCustomClaim) {
         setQueueError(
-          'Firestore blocked writing to curricula/communityOpportunities because this account lacks the persistent role="reviewer" custom claim. The 4 flagship blueprints remain available locally in /workspace.'
+          'Firestore blocked writing to curricula/communityOpportunities because this account lacks reviewer write permissions. The flagship blueprints remain available in /workspace.'
         );
       } else {
         setQueueError(
@@ -385,7 +396,6 @@ export function ReviewPage() {
       const generated = body.curriculum;
       setGeneratedPreview(generated);
 
-      // Persist to Firestore when custom claim permits; otherwise add to live session catalog
       try {
         await createCurriculum(user.uid, generated);
         await refreshCatalogs();
@@ -394,13 +404,13 @@ export function ReviewPage() {
         );
       } catch (saveErr) {
         addSessionCurriculum(generated);
-        if (isPermissionDeniedError(saveErr) && !hasCustomClaim) {
+        if (isPermissionDeniedError(saveErr) && !hasFirestoreReviewerAccess) {
           setNotice(
-            `Generated "${generated.title}" for live preview in /workspace. Persistent Firestore writes require the role="reviewer" Firebase custom claim.`
+            `Generated "${generated.title}" for live preview in /workspace. Saving to Cloud Firestore requires an allowlisted reviewer account.`
           );
         } else {
           setNotice(
-            `Generated "${generated.title}" for this session. Firestore save note: ${
+            `Generated "${generated.title}" for this session. Firestore note: ${
               saveErr instanceof Error ? saveErr.message : 'unavailable'
             }`
           );
@@ -438,7 +448,7 @@ export function ReviewPage() {
         description: opDescription,
       });
       await refreshCatalogs();
-      setNotice(`Created campus opportunity "${opTitle}" (${id}) in Cloud Firestore.`);
+      setNotice(`Published opportunity "${opTitle}" (${id}) to Cloud Firestore.`);
       setOpTitle('');
       setOpOrg('');
       setOpStipend('');
@@ -462,7 +472,7 @@ export function ReviewPage() {
         eventType: 'start',
         testsPassed: 0,
         totalTests: 3,
-        summary: 'No detailed milestones captured on this receipt.',
+        summary: 'No detailed milestones captured on this credential.',
       },
     ];
   }, [dossierReceipt]);
@@ -472,19 +482,21 @@ export function ReviewPage() {
 
   if (!user) {
     return (
-      <div className="max-w-[960px] mx-auto px-5 sm:px-8 py-16">
-        <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-10 space-y-5">
-          <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#C83E2B]">
-            Authenticated Reviewer Desk
+      <div className="max-w-[880px] mx-auto px-5 sm:px-8 py-16">
+        <div className="glass-panel rounded-[12px] p-10 space-y-5">
+          <p className="text-[12px] font-medium text-[#C6FF4D]">
+            Reviewer Desk
           </p>
-          <h1 className="font-display text-4xl text-[#181817]">Human Review &amp; Role Studio</h1>
-          <p className="text-[14.5px] text-[#5C5852] max-w-[60ch]">
-            Sign in with Google first, then verify your recruiter or judge invite code to review incoming Stackable Proof-of-Work dossiers or generate custom role blueprints.
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] text-[#F5F5F5]">
+            Candidate Review &amp; Role Studio
+          </h1>
+          <p className="text-[14px] text-[#A4A8B0] max-w-[58ch] leading-relaxed">
+            Sign in with Google first, then verify your reviewer invite code to inspect incoming candidate dossiers or author custom role blueprints.
           </p>
           <button
             type="button"
             onClick={() => void signInWithGoogle()}
-            className="px-5 py-2.5 text-[13px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] hover:bg-[#AD3423] cursor-pointer"
+            className="px-5 py-2.5 text-[13px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] cursor-pointer"
           >
             Sign in with Google
           </button>
@@ -495,16 +507,17 @@ export function ReviewPage() {
 
   if (!isReviewerVerified) {
     return (
-      <div className="max-w-[760px] mx-auto px-5 sm:px-8 py-16">
-        <div className="border border-[#181817] bg-[#FBFAF6] rounded-[3px] p-8 sm:p-10 space-y-6">
-          <div className="space-y-2 pb-5 border-b border-[#D6D1C7]">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#C83E2B]">
-              Verified Access Gate · Signed In as Student
+      <div className="max-w-[720px] mx-auto px-5 sm:px-8 py-16">
+        <div className="glass-panel rounded-[12px] p-8 sm:p-10 space-y-6">
+          <div className="space-y-2 pb-5 border-b border-white/[0.08]">
+            <p className="text-[12px] font-medium text-[#C6FF4D]">
+              Access Gate
             </p>
-            <h1 className="font-display text-4xl text-[#181817]">Recruiter / Judge Access</h1>
-            <p className="text-[14px] leading-relaxed text-[#5C5852] max-w-[60ch]">
-              Open role-switching is disabled. Enter the server-verified invite code configured in{' '}
-              <code className="font-mono text-[12px] text-[#181817]">REVIEWER_INVITE_CODE</code> to unlock the Reviewer Desk and AI Custom Role Generator.
+            <h1 className="text-3xl font-semibold tracking-[-0.025em] text-[#F5F5F5]">
+              Reviewer Desk Sign-In
+            </h1>
+            <p className="text-[13.5px] leading-relaxed text-[#A4A8B0] max-w-[58ch]">
+              Enter your server-verified recruiter invite code to unlock the candidate review pipeline and custom role generator.
             </p>
           </div>
 
@@ -512,7 +525,7 @@ export function ReviewPage() {
             <div className="space-y-1.5">
               <label
                 htmlFor="reviewer-invite-code"
-                className="block font-mono text-[11px] uppercase tracking-[0.1em] text-[#5C5852]"
+                className="block text-[12px] font-medium text-[#A4A8B0]"
               >
                 Invite Code
               </label>
@@ -523,13 +536,13 @@ export function ReviewPage() {
                 required
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
-                placeholder="Enter recruiter or judge invite code"
-                className="w-full px-3.5 py-2.5 text-[14px] font-mono bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] text-[#181817] focus:outline-none focus:border-[#181817]"
+                placeholder="Enter reviewer invite code"
+                className="w-full px-3.5 py-2.5 text-[14px] font-mono bg-[#0B0D11]/95 border border-white/[0.12] rounded-[8px] text-[#F5F5F5] focus:outline-none focus:border-[#C6FF4D]/55"
               />
             </div>
 
             {inviteError && (
-              <div className="p-3.5 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] text-[12.5px] text-[#7E2317]">
+              <div className="p-3.5 border border-red-500/35 bg-red-950/45 rounded-[8px] text-[12.5px] text-red-200">
                 {inviteError}
               </div>
             )}
@@ -538,22 +551,21 @@ export function ReviewPage() {
               <button
                 type="submit"
                 disabled={claimingAccess}
-                className="px-5 py-2.5 text-[13px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] hover:bg-[#AD3423] cursor-pointer disabled:opacity-50"
+                className="px-5 py-2.5 text-[13px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] cursor-pointer disabled:opacity-50"
               >
-                {claimingAccess ? 'Verifying Invite Code…' : 'Unlock Reviewer Desk'}
+                {claimingAccess ? 'Verifying…' : 'Unlock Reviewer Desk'}
               </button>
               <Link
                 to="/workspace"
-                className="px-4 py-2.5 text-[13px] font-medium border border-[#D6D1C7] text-[#181817] rounded-[2px] hover:border-[#181817]"
+                className="px-4 py-2.5 text-[13px] font-medium border border-white/[0.14] text-[#F5F5F5] rounded-[8px] hover:border-white/[0.28]"
               >
                 Back to Workspace
               </Link>
             </div>
           </form>
 
-          <p className="font-mono text-[11px] text-[#5C5852] pt-3 border-t border-[#D6D1C7]">
-            Security note: Invite codes are checked strictly server-side with timing-safe comparison. Firestore rules separately enforce{' '}
-            <code className="text-[#181817]">role == &quot;reviewer&quot;</code> custom claims and block self-approval.
+          <p className="text-[12px] text-[#A4A8B0] pt-4 border-t border-white/[0.08]">
+            Invite codes are verified server-side with timing-safe comparison. Firestore security rules enforce reviewer authorization and block self-approval.
           </p>
         </div>
       </div>
@@ -563,23 +575,30 @@ export function ReviewPage() {
   return (
     <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-10 sm:py-12 space-y-6">
       {/* Header */}
-      <div className="pb-6 border-b border-[#D6D1C7] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="pb-6 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="font-mono text-[11px] tracking-[0.12em] uppercase text-[#5C5852]">
-            Human-in-the-Loop Verification · Anti-Self-Approval Active
+          <p className="text-[12px] font-medium text-[#C6FF4D]">
+            Executive ATS · Human Review Pipeline
           </p>
-          <h1 className="font-display text-4xl text-[#181817] mt-1.5">Reviewer Desk</h1>
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] text-[#F5F5F5] mt-1.5">
+            Reviewer Desk
+          </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-end">
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] px-2.5 py-1.5 border border-[#1F513B] bg-[#EFF4F1] text-[#1F513B] rounded-[2px]">
-            {hasCustomClaim ? 'CLAIM: REVIEWER' : 'SESSION PASS ACTIVE'}
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium px-2.5 py-1.5 border border-[#C6FF4D]/35 bg-[#C6FF4D]/10 text-[#C6FF4D] rounded-[6px]">
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            {hasCustomClaim
+              ? 'Reviewer Claim'
+              : isAllowlistedEmail
+                ? 'Authorized Reviewer'
+                : 'Generator Pass Active'}
           </span>
           {!hasCustomClaim && (
             <button
               type="button"
               onClick={clearReviewerPass}
-              className="px-3 py-1.5 text-[12px] font-medium border border-[#D6D1C7] bg-[#F6F4EF] text-[#5C5852] rounded-[2px] hover:border-[#181817] hover:text-[#181817] cursor-pointer"
+              className="px-3 py-1.5 text-[12px] font-medium border border-white/[0.12] bg-[#111318]/80 text-[#A4A8B0] rounded-[6px] hover:text-[#F5F5F5] hover:border-white/[0.26] cursor-pointer"
             >
               Lock Desk
             </button>
@@ -587,89 +606,87 @@ export function ReviewPage() {
           <button
             type="button"
             onClick={() => void loadQueue()}
-            className="px-3.5 py-1.5 text-[12px] font-medium border border-[#D6D1C7] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:border-[#181817] cursor-pointer"
+            className="px-3.5 py-1.5 text-[12px] font-medium border border-white/[0.14] bg-[#111318]/80 text-[#F5F5F5] rounded-[6px] hover:border-white/[0.28] cursor-pointer"
           >
             Refresh Queue
           </button>
         </div>
       </div>
 
-      {/* Starter Tier custom claims transparency banner */}
-      {!hasCustomClaim && reviewerClaimsNote && (
-        <div className="p-3.5 border border-[#D6D1C7] bg-[#ECE8DF] rounded-[2px] text-[12.5px] text-[#181817]">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#5C5852] mr-2">
-            Auth Note:
-          </span>
-          {reviewerClaimsNote}
+      {/* Access Notice Banner */}
+      {!hasFirestoreReviewerAccess && (
+        <div className="p-4 border border-amber-400/35 bg-amber-950/30 rounded-[8px] text-[12.5px] leading-relaxed text-amber-100/90 space-y-1">
+          <p className="font-semibold text-amber-300">
+            Session Access Notice ({user.email || 'Unlisted Account'})
+          </p>
+          <p className="text-[#A4A8B0]">
+            Your invite code unlocked the <strong className="text-[#F5F5F5]">Role Generator</strong> for this session so you can create and preview custom blueprints in <code className="font-mono text-[#F5F5F5]">/workspace</code>. Reading the Firestore review queue or saving verdicts requires an allowlisted reviewer email or a <code className="font-mono text-[#F5F5F5]">role=&quot;reviewer&quot;</code> custom claim.
+          </p>
+        </div>
+      )}
+      {hasFirestoreReviewerAccess && !hasCustomClaim && reviewerClaimsNote && (
+        <div className="p-3.5 border border-white/[0.1] bg-[#111318]/80 rounded-[8px] text-[12.5px] text-[#A4A8B0]">
+          Signed in as authorized reviewer <strong className="text-[#F5F5F5]">{user.email}</strong>. Queue reads, verdicts (with anti-self-approval), and curriculum writes are enabled.
         </div>
       )}
 
-      {/* Inline Feedback Banners */}
       {notice && (
-        <div className="p-3.5 border border-[#1F513B] bg-[#EFF4F1] rounded-[2px] text-[12.5px] text-[#1F513B] flex items-center justify-between gap-4">
+        <div className="p-3.5 border border-emerald-400/35 bg-emerald-950/35 rounded-[8px] text-[12.5px] text-emerald-200 flex items-center justify-between gap-4">
           <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="font-mono text-[11px] underline cursor-pointer"
-          >
+          <button type="button" onClick={() => setNotice(null)} className="font-mono text-[11px] underline cursor-pointer">
             Dismiss
           </button>
         </div>
       )}
       {queueError && (
-        <div className="p-3.5 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] text-[12.5px] text-[#7E2317] flex items-center justify-between gap-4">
+        <div className="p-3.5 border border-red-400/35 bg-red-950/40 rounded-[8px] text-[12.5px] text-red-200 flex items-center justify-between gap-4">
           <span>{queueError}</span>
-          <button
-            type="button"
-            onClick={() => setQueueError(null)}
-            className="font-mono text-[11px] underline cursor-pointer"
-          >
+          <button type="button" onClick={() => setQueueError(null)} className="font-mono text-[11px] underline cursor-pointer">
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Primary Desk Tabs */}
-      <div className="border-b border-[#D6D1C7] flex flex-wrap gap-7 text-[13px] font-medium">
+      {/* Desk Tabs */}
+      <div className="border-b border-white/[0.08] flex flex-wrap gap-7 text-[13px] font-medium">
         <button
           type="button"
           onClick={() => setTab('queue')}
           className={`pb-3 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
             tab === 'queue'
-              ? 'text-[#181817] border-[#C83E2B]'
-              : 'text-[#5C5852] border-transparent hover:text-[#181817]'
+              ? 'text-[#F5F5F5] border-[#C6FF4D]'
+              : 'text-[#A4A8B0] border-transparent hover:text-[#F5F5F5]'
           }`}
         >
-          Review Queue ({applications.length})
+          Candidate Queue ({applications.length})
         </button>
         <button
           type="button"
           onClick={() => setTab('author')}
           className={`pb-3 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
             tab === 'author'
-              ? 'text-[#181817] border-[#C83E2B]'
-              : 'text-[#5C5852] border-transparent hover:text-[#181817]'
+              ? 'text-[#F5F5F5] border-[#C6FF4D]'
+              : 'text-[#A4A8B0] border-transparent hover:text-[#F5F5F5]'
           }`}
         >
-          Curriculum &amp; AI Role Generator ({curricula.length})
+          Role Blueprints &amp; Generator ({curricula.length})
         </button>
       </div>
 
       {tab === 'queue' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Rail: Incoming Applications */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Split Pane Left: Candidate Queue */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5 p-1 glass-panel rounded-[8px] w-fit">
               {(['pending', 'reviewed', 'all'] as QueueFilter[]).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setQueueFilter(f)}
-                  className={`px-3 py-1.5 font-mono text-[11px] uppercase border rounded-[2px] cursor-pointer ${
+                  className={`px-3 py-1.5 text-[11.5px] font-medium capitalize rounded-[6px] transition-colors cursor-pointer ${
                     queueFilter === f
-                      ? 'bg-[#181817] text-[#F6F4EF] border-[#181817]'
-                      : 'border-[#D6D1C7] text-[#5C5852] hover:text-[#181817]'
+                      ? 'bg-[#C6FF4D] text-[#08090B]'
+                      : 'text-[#A4A8B0] hover:text-[#F5F5F5]'
                   }`}
                 >
                   {f}
@@ -678,18 +695,18 @@ export function ReviewPage() {
             </div>
 
             {loadingQueue ? (
-              <p className="text-[13px] text-[#5C5852] py-6">Loading incoming applications…</p>
+              <p className="text-[13px] text-[#A4A8B0] py-6">Loading applications…</p>
             ) : filteredApps.length === 0 ? (
-              <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-6 text-[13px] text-[#5C5852] space-y-2">
-                <p className="font-medium text-[#181817]">
-                  No {queueFilter === 'all' ? '' : queueFilter} applications yet.
+              <div className="glass-panel rounded-[10px] p-6 text-[13px] text-[#A4A8B0] space-y-2">
+                <p className="font-semibold text-[#F5F5F5]">
+                  No {queueFilter === 'all' ? '' : queueFilter} applications yet
                 </p>
                 <p>
-                  Candidates apply from Campus Match using their verified Stackable Proof-of-Work Transcripts and defense videos.
+                  Candidates apply from Match using verified proof-of-work credentials and private video defenses.
                 </p>
               </div>
             ) : (
-              <div className="border border-[#D6D1C7] rounded-[3px] divide-y divide-[#D6D1C7] bg-[#FBFAF6]">
+              <div className="glass-panel rounded-[10px] divide-y divide-white/[0.08] overflow-hidden">
                 {filteredApps.map((app) => {
                   const active = selectedAppId === app.id;
                   const ownSubmission = app.applicantUid === user.uid;
@@ -698,36 +715,34 @@ export function ReviewPage() {
                       key={app.id}
                       type="button"
                       onClick={() => setSelectedAppId(app.id)}
-                      className={`w-full text-left p-4 space-y-1.5 transition-colors cursor-pointer ${
-                        active ? 'bg-[#ECE8DF]' : 'hover:bg-[#ECE8DF]/50'
+                      className={`w-full text-left p-4 space-y-2 transition-colors cursor-pointer ${
+                        active ? 'bg-white/[0.07]' : 'hover:bg-white/[0.03]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10px] font-semibold tracking-[0.08em] uppercase text-[#5C5852]">
+                        <span className="font-mono text-[10.5px] text-[#A4A8B0]">
                           {app.receiptId}
                         </span>
                         <span
-                          className={`font-mono text-[9.5px] font-semibold px-1.5 py-0.5 border rounded-[2px] ${statusBadgeStyle(
+                          className={`font-mono text-[10px] font-medium px-2 py-0.5 border rounded-full whitespace-nowrap ${statusPillClass(
                             app.status
                           )}`}
                         >
                           {statusLabel(app.status)}
                         </span>
                       </div>
-                      <p className="text-[14px] font-medium text-[#181817]">
+                      <p className="text-[14px] font-semibold text-[#F5F5F5]">
                         {app.applicantName}
                         {ownSubmission && (
-                          <span className="ml-2 font-mono text-[9.5px] uppercase text-[#C83E2B]">
-                            (You)
-                          </span>
+                          <span className="ml-2 font-mono text-[10px] text-amber-300">(You)</span>
                         )}
                       </p>
-                      <p className="text-[12px] text-[#5C5852] line-clamp-1">
+                      <p className="text-[12px] text-[#A4A8B0] line-clamp-1">
                         {app.opportunityTitle}
                       </p>
-                      <p className="font-mono text-[11px] text-[#181817] tabular-nums">
-                        Score: {app.receiptScore}/100{' '}
-                        {app.videoEvidenceId ? '· Video Attached' : ''}
+                      <p className="font-mono text-[11px] text-[#C6FF4D] tabular-nums">
+                        {app.receiptScore}/100
+                        {app.videoEvidenceId ? ' · Video' : ''}
                       </p>
                     </button>
                   );
@@ -736,39 +751,38 @@ export function ReviewPage() {
             )}
           </div>
 
-          {/* Right Main Pane: 4-Part Human Evidence Dossier */}
+          {/* Split Pane Right: Evidence Dossier */}
           <div className="lg:col-span-8">
             {!selectedApp ? (
-              <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-10 text-[13.5px] text-[#5C5852]">
-                Select an incoming application from the queue to inspect its 4-part Human Evidence Dossier.
+              <div className="glass-panel rounded-[12px] p-10 text-[13.5px] text-[#A4A8B0]">
+                Select a candidate from the queue to inspect their verified dossier.
               </div>
             ) : dossierLoading ? (
-              <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-10 font-mono text-[12px] text-[#5C5852]">
-                Verifying cryptographic receipt and reassembling video evidence chunks…
+              <div className="glass-panel rounded-[12px] p-10 font-mono text-[12px] text-[#A4A8B0]">
+                Verifying ECDSA signature and reassembling video evidence…
               </div>
             ) : (
-              <div className="border border-[#181817] bg-[#FBFAF6] rounded-[3px] p-6 sm:p-8 space-y-7">
+              <div className="credential-sheet rounded-[12px] p-6 sm:p-8 space-y-7">
                 {/* Dossier Header */}
-                <div className="pb-5 border-b border-[#D6D1C7] flex flex-wrap items-start justify-between gap-4">
+                <div className="pb-5 border-b border-white/[0.08] flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-[#5C5852]">
-                      4-Part Human Evidence Dossier · {selectedApp.receiptId}
+                    <p className="font-mono text-[11px] text-[#A4A8B0]">
+                      Candidate Dossier · {selectedApp.receiptId}
                     </p>
-                    <h2 className="font-display text-3xl text-[#181817] mt-1">
+                    <h2 className="text-3xl font-semibold tracking-[-0.025em] text-[#F5F5F5] mt-1">
                       {selectedApp.applicantName}
                     </h2>
-                    <p className="text-[13.5px] text-[#5C5852] mt-0.5">
-                      Applying for{' '}
-                      <strong className="text-[#181817]">{selectedApp.opportunityTitle}</strong>
+                    <p className="text-[13.5px] text-[#A4A8B0] mt-0.5">
+                      Role: <strong className="text-[#F5F5F5]">{selectedApp.opportunityTitle}</strong>
                     </p>
                     {selectedApp.applicantNote && (
-                      <p className="mt-2.5 text-[13px] italic text-[#181817] border-l-2 border-[#D6D1C7] pl-3">
+                      <p className="mt-3 text-[13px] text-[#F5F5F5]/90 p-3 bg-[#0B0D11]/85 border border-white/[0.08] rounded-[6px]">
                         &ldquo;{selectedApp.applicantNote}&rdquo;
                       </p>
                     )}
                   </div>
                   <span
-                    className={`font-mono text-[10.5px] font-semibold px-2.5 py-1 border rounded-[2px] ${statusBadgeStyle(
+                    className={`font-mono text-[11px] font-medium px-3 py-1 border rounded-full ${statusPillClass(
                       selectedApp.status
                     )}`}
                   >
@@ -776,96 +790,92 @@ export function ReviewPage() {
                   </span>
                 </div>
 
-                {/* Part 1: Cryptographic Receipt Verification */}
-                <section className="space-y-2.5 pb-6 border-b border-[#D6D1C7]">
+                {/* Part 1: Cryptographic Verification */}
+                <section className="space-y-3 pb-6 border-b border-white/[0.08]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#5C5852]">
-                      01 · Cryptographic Receipt Verification
+                    <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
+                      01 · Cryptographic Verification
                     </h3>
                     {dossierCrypto && (
                       <span
-                        className={`font-mono text-[11px] font-semibold px-2.5 py-1 border rounded-[2px] ${
+                        className={`font-mono text-[10.5px] font-semibold px-2.5 py-0.5 border rounded-full ${
                           dossierCrypto.overallValid
-                            ? 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]'
-                            : 'border-[#C83E2B] bg-[#FBECE9] text-[#C83E2B]'
+                            ? 'border-[#C6FF4D]/40 bg-[#C6FF4D]/12 text-[#C6FF4D]'
+                            : 'border-red-400/40 bg-red-500/12 text-red-300'
                         }`}
                       >
-                        {dossierCrypto.overallValid ? 'CRYPTOGRAPHICALLY VALID' : 'TAMPERED'}
+                        {dossierCrypto.overallValid ? 'Valid Signature' : 'Tampered'}
                       </span>
                     )}
                   </div>
                   {dossierReceipt ? (
-                    <div className="p-4 bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] space-y-2 text-[12.5px]">
+                    <div className="p-4 bg-[#0B0D11]/85 border border-white/[0.08] rounded-[8px] space-y-2 text-[12.5px]">
                       <div className="flex flex-wrap justify-between gap-2 font-mono text-[11.5px]">
-                        <span>
-                          Score: <strong>{dossierReceipt.score}/100</strong>
+                        <span className="text-[#F5F5F5]">
+                          Score: <strong className="text-[#C6FF4D]">{dossierReceipt.score}/100</strong>
                           {dossierReceipt.checkType ? ` · ${dossierReceipt.checkType}` : ''}
                         </span>
-                        <span>
+                        <span className="text-[#A4A8B0]">
                           Output {dossierReceipt.scoreBreakdown.correctness}/50 · Integrity{' '}
                           {dossierReceipt.scoreBreakdown.processIntegrity}/25 · Reasoning{' '}
                           {dossierReceipt.scoreBreakdown.reasoning}/25
                         </span>
                       </div>
-                      <p className="font-mono text-[11px] text-[#5C5852] break-all">
-                        Artifact SHA-256: {dossierReceipt.codeHashSha256}
+                      <p className="font-mono text-[11px] text-[#A4A8B0] break-all">
+                        Artifact SHA-256: <span className="text-[#F5F5F5]">{dossierReceipt.codeHashSha256}</span>
                       </p>
                       {dossierReceipt.curveballHashSha256 && (
-                        <p className="font-mono text-[11px] text-[#5C5852] break-all">
-                          Curveball SHA-256: {dossierReceipt.curveballHashSha256}
+                        <p className="font-mono text-[11px] text-[#A4A8B0] break-all">
+                          Defense SHA-256: <span className="text-[#F5F5F5]">{dossierReceipt.curveballHashSha256}</span>
                         </p>
                       )}
                       {dossierReceipt.rubricSummary && (
-                        <p className="text-[12.5px] text-[#181817] pt-1">
-                          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#5C5852] mr-2">
-                            Rubric Summary:
-                          </span>
+                        <p className="text-[12.5px] text-[#F5F5F5]/90 pt-1">
+                          <span className="text-[#A4A8B0] mr-2">Summary:</span>
                           {dossierReceipt.rubricSummary}
                         </p>
                       )}
-                      <div className="pt-1 flex gap-4 text-[12px]">
+                      <div className="pt-1">
                         <Link
                           to={`/verify?id=${encodeURIComponent(dossierReceipt.serialNumber)}`}
-                          className="text-[#1F513B] underline underline-offset-4"
+                          className="text-[12px] font-medium text-[#C6FF4D] hover:underline underline-offset-4"
                         >
-                          Open Standalone Verifier →
+                          Open Standalone Verifier
                         </Link>
                       </div>
                     </div>
                   ) : (
-                    <p className="text-[12.5px] text-[#C83E2B]">
-                      Receipt document could not be loaded.
+                    <p className="text-[12.5px] text-red-300">
+                      Credential document could not be loaded.
                     </p>
                   )}
                 </section>
 
-                {/* Part 2: Defense Video Evidence + Curveball Prompt + Gemini Summary */}
-                <section className="space-y-3 pb-6 border-b border-[#D6D1C7]">
+                {/* Part 2: Video Evidence */}
+                <section className="space-y-3 pb-6 border-b border-white/[0.08]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#5C5852]">
-                      02 · Defense Video Evidence &amp; API Cross-Check
+                    <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
+                      02 · Video Defense &amp; Cross-Check
                     </h3>
                     {dossierVideo && (
                       <span
-                        className={`font-mono text-[10.5px] font-semibold px-2.5 py-1 border rounded-[2px] ${
+                        className={`font-mono text-[10.5px] font-medium px-2.5 py-0.5 border rounded-full ${
                           dossierVideo.hashMatchesReceipt
-                            ? 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]'
-                            : 'border-[#C83E2B] bg-[#FBECE9] text-[#C83E2B]'
+                            ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300'
+                            : 'border-red-400/35 bg-red-500/12 text-red-300'
                         }`}
                       >
-                        {dossierVideo.hashMatchesReceipt
-                          ? 'VIDEO HASH MATCHED RECEIPT'
-                          : 'VIDEO HASH MISMATCH'}
+                        {dossierVideo.hashMatchesReceipt ? 'Hash Matched' : 'Hash Mismatch'}
                       </span>
                     )}
                   </div>
 
                   {dossierReceipt?.curveballQuestion && (
-                    <div className="p-3.5 border border-[#C83E2B]/40 bg-[#FBECE9]/40 rounded-[2px] space-y-1">
-                      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[#C83E2B]">
-                        Defense Curveball Question Asked
+                    <div className="p-3.5 border border-[#C6FF4D]/25 bg-[#C6FF4D]/[0.05] rounded-[8px] space-y-1">
+                      <p className="font-mono text-[10.5px] text-[#C6FF4D]">
+                        Defense Question Asked
                       </p>
-                      <p className="text-[13px] text-[#181817]">
+                      <p className="text-[13px] text-[#F5F5F5]">
                         {dossierReceipt.curveballQuestion}
                       </p>
                     </div>
@@ -878,67 +888,64 @@ export function ReviewPage() {
                           <video
                             src={dossierVideo.blobUrl}
                             controls
-                            className="w-full max-h-[260px] bg-[#181817] border border-[#D6D1C7] rounded-[2px]"
+                            className="w-full max-h-[260px] bg-black border border-white/[0.1] rounded-[6px]"
                           />
-                          <p className="font-mono text-[10.5px] text-[#5C5852] break-all">
+                          <p className="font-mono text-[10.5px] text-[#A4A8B0] break-all">
                             {Math.round(dossierVideo.metadata.byteLength / 1024)} KB ·{' '}
                             {dossierVideo.metadata.durationSec}s ·{' '}
-                            {dossierVideo.metadata.chunkCount} Firestore chunks · SHA-256:{' '}
+                            {dossierVideo.metadata.chunkCount} chunks · SHA-256:{' '}
                             {dossierVideo.recomputedHashSha256.slice(0, 18)}…
                           </p>
                         </>
                       ) : dossierVideoError ? (
-                        <div className="p-4 border border-[#C83E2B] bg-[#FBECE9] text-[12px] text-[#7E2317] rounded-[2px]">
+                        <div className="p-4 border border-red-400/35 bg-red-950/40 text-[12px] text-red-200 rounded-[8px]">
                           {dossierVideoError}
                         </div>
                       ) : (
-                        <div className="p-5 border border-[#D6D1C7] bg-[#FAF8F3] text-[12.5px] text-[#5C5852] rounded-[2px]">
-                          No video defense was attached to this application.
+                        <div className="p-5 border border-white/[0.08] bg-[#0B0D11]/85 text-[12.5px] text-[#A4A8B0] rounded-[8px]">
+                          No video defense attached to this application.
                         </div>
                       )}
                     </div>
 
-                    <div className="md:col-span-5 border border-[#D6D1C7] bg-[#ECE8DF]/65 rounded-[2px] p-4 space-y-2">
-                      <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#181817]">
-                        Gemini API Video Cross-Check
+                    <div className="md:col-span-5 border border-white/[0.08] bg-[#0B0D11]/85 rounded-[8px] p-4 space-y-2">
+                      <p className="text-[12px] font-semibold text-[#F5F5F5]">
+                        Automated Cross-Check
                       </p>
-                      <p className="text-[12.5px] leading-relaxed text-[#181817]">
+                      <p className="text-[12.5px] leading-relaxed text-[#A4A8B0]">
                         {dossierReceipt?.apiVideoSummary ||
-                          'No automated video summary recorded for this receipt.'}
+                          'No automated video summary recorded for this credential.'}
                       </p>
-                      <p className="font-mono text-[10.5px] text-[#5C5852] pt-1">
+                      <p className="font-mono text-[10.5px] text-[#A4A8B0] pt-1">
                         {dossierReceipt?.videoReviewedByApi
-                          ? `Reviewed by API · Alignment: ${
-                              dossierReceipt.videoAlignmentScore ?? 'N/A'
-                            }/100`
-                          : 'API cross-check inactive or no video provided'}
+                          ? `Alignment: ${dossierReceipt.videoAlignmentScore ?? 'N/A'}/100`
+                          : 'Inactive or no video attached'}
                       </p>
                     </div>
                   </div>
                 </section>
 
-                {/* Part 3: Process Playback Scrubber */}
-                <section className="space-y-3 pb-6 border-b border-[#D6D1C7]">
+                {/* Part 3: Process Scrubber */}
+                <section className="space-y-3 pb-6 border-b border-white/[0.08]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#5C5852]">
-                      03 · Process Playback Scrubber
+                    <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
+                      03 · Process Playback
                     </h3>
-                    <span className="font-mono text-[11px] text-[#5C5852] tabular-nums">
-                      Step {safeStep + 1}/{milestones.length} · Pastes:{' '}
-                      {dossierReceipt?.pasteEvents ?? 0}
+                    <span className="font-mono text-[11px] text-[#A4A8B0] tabular-nums">
+                      Step {safeStep + 1}/{milestones.length} · Pastes: {dossierReceipt?.pasteEvents ?? 0}
                     </span>
                   </div>
-                  <div className="border border-[#D6D1C7] bg-[#FAF8F3] rounded-[2px] p-4 space-y-3">
+                  <div className="border border-white/[0.08] bg-[#0B0D11]/85 rounded-[8px] p-4 space-y-3">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <p className="font-mono text-[11px] font-semibold text-[#C83E2B] uppercase">
+                      <p className="font-mono text-[11px] font-medium text-[#C6FF4D] uppercase">
                         {formatClock(currentMilestone.timestampSec)} ·{' '}
                         {currentMilestone.eventType.replace('_', ' ')}
                       </p>
-                      <span className="font-mono text-[11px] text-[#181817] tabular-nums">
+                      <span className="font-mono text-[11px] text-[#F5F5F5] tabular-nums">
                         Checks: {currentMilestone.testsPassed}/{currentMilestone.totalTests}
                       </span>
                     </div>
-                    <p className="text-[13.5px] text-[#181817]">{currentMilestone.summary}</p>
+                    <p className="text-[13px] text-[#F5F5F5]">{currentMilestone.summary}</p>
                     <input
                       type="range"
                       min={0}
@@ -946,35 +953,35 @@ export function ReviewPage() {
                       step={1}
                       value={safeStep}
                       onChange={(e) => setStepIndex(Number(e.target.value))}
-                      className="w-full accent-[#C83E2B] cursor-pointer"
+                      className="w-full accent-[#C6FF4D] cursor-pointer"
                     />
                   </div>
                 </section>
 
-                {/* Part 4: Candidate Reasoning Summary */}
-                <section className="space-y-2 pb-6 border-b border-[#D6D1C7]">
-                  <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#5C5852]">
-                    04 · Candidate Explanation (Full Submission Remains Private)
+                {/* Part 4: Candidate Explanation */}
+                <section className="space-y-2 pb-6 border-b border-white/[0.08]">
+                  <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
+                    04 · Candidate Explanation
                   </h3>
-                  <p className="p-4 border border-[#D6D1C7] bg-[#FAF8F3] rounded-[2px] text-[13.5px] leading-relaxed text-[#181817]">
+                  <p className="p-4 border border-white/[0.08] bg-[#0B0D11]/85 rounded-[8px] text-[13.5px] leading-relaxed text-[#F5F5F5]/90">
                     {selectedApp.explanationText ||
                       dossierReceipt?.explanationText ||
                       'No explanation text provided.'}
                   </p>
                 </section>
 
-                {/* Human Verdict Panel */}
+                {/* Verdict Controls */}
                 <section className="space-y-3">
                   <label
                     htmlFor="human-rubric-notes"
-                    className="block font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#181817]"
+                    className="block text-[13px] font-semibold text-[#F5F5F5]"
                   >
-                    Human Reviewer Verdict &amp; Written Feedback
+                    Reviewer Decision &amp; Notes
                   </label>
 
                   {isSelfApplication && (
-                    <div className="p-3 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] font-mono text-[11.5px] text-[#7E2317]">
-                      Self-approval blocked: you cannot review your own submission. Enforced in both UI and Firestore security rules.
+                    <div className="p-3 border border-red-400/35 bg-red-950/40 rounded-[6px] font-mono text-[11.5px] text-red-200">
+                      Self-approval blocked: you cannot review your own submission.
                     </div>
                   )}
 
@@ -984,15 +991,15 @@ export function ReviewPage() {
                     disabled={isSelfApplication}
                     value={rubricNotes}
                     onChange={(e) => setRubricNotes(e.target.value)}
-                    placeholder="Write concise feedback on reasoning clarity, defense answers, and role readiness…"
-                    className="w-full p-3.5 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] text-[#181817] disabled:opacity-60"
+                    placeholder="Record concise feedback on reasoning clarity, defense response, and role readiness…"
+                    className="w-full p-3.5 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[8px] text-[#F5F5F5] focus:outline-none focus:border-[#C6FF4D]/50 disabled:opacity-55"
                   />
                   <div className="flex flex-wrap gap-2.5 pt-1">
                     <button
                       type="button"
                       disabled={submittingVerdict || isSelfApplication}
                       onClick={() => void handleVerdict('approved')}
-                      className="px-4 py-2 text-[12px] font-medium bg-[#1F513B] text-[#F6F4EF] rounded-[2px] hover:bg-[#173E2D] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="px-4 py-2 text-[12px] font-semibold bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 rounded-[6px] hover:bg-emerald-500/30 cursor-pointer disabled:opacity-40"
                     >
                       Approve Candidate
                     </button>
@@ -1000,7 +1007,7 @@ export function ReviewPage() {
                       type="button"
                       disabled={submittingVerdict || isSelfApplication}
                       onClick={() => void handleVerdict('revision_requested')}
-                      className="px-4 py-2 text-[12px] font-medium border border-[#9A6B16] bg-[#FAF4E8] text-[#7A520D] rounded-[2px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="px-4 py-2 text-[12px] font-semibold border border-amber-400/45 bg-amber-500/15 text-amber-200 rounded-[6px] hover:bg-amber-500/25 cursor-pointer disabled:opacity-40"
                     >
                       Request Revision
                     </button>
@@ -1008,7 +1015,7 @@ export function ReviewPage() {
                       type="button"
                       disabled={submittingVerdict || isSelfApplication}
                       onClick={() => void handleVerdict('rejected')}
-                      className="px-4 py-2 text-[12px] font-medium border border-[#C83E2B] bg-[#FBECE9] text-[#7E2317] rounded-[2px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="px-4 py-2 text-[12px] font-semibold border border-red-400/45 bg-red-500/15 text-red-200 rounded-[6px] hover:bg-red-500/25 cursor-pointer disabled:opacity-40"
                     >
                       Reject
                     </button>
@@ -1019,54 +1026,47 @@ export function ReviewPage() {
           </div>
         </div>
       ) : (
-        /* TAB 2: Multi-Domain Curriculum & AI Custom Role Generator */
-        <div className="space-y-10">
-          {/* Flagship Catalog Initializer */}
-          <div className="border border-[#181817] bg-[#ECE8DF] rounded-[3px] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        /* TAB 2: Role Blueprints & Generator */
+        <div className="space-y-8">
+          <div className="glass-panel rounded-[12px] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#C83E2B]">
-                Multi-Domain Firestore Catalog
+              <p className="text-[12px] font-medium text-[#C6FF4D]">
+                Multi-Domain Catalog
               </p>
-              <h2 className="font-display text-2xl text-[#181817]">
-                Initialize Flagship Catalog (4 Domains + 4 Roles)
+              <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#F5F5F5]">
+                Initialize Flagship Catalog
               </h2>
-              <p className="text-[13px] text-[#5C5852]">
-                Active blueprints: {curricula.length} · Opportunities: {opportunities.length}. Seeds Technology, Biology, Commerce, and Arts tracks safely without overwriting existing records.
+              <p className="text-[13px] text-[#A4A8B0]">
+                {curricula.length} active blueprints · {opportunities.length} opportunities. Safely initializes Technology, Biology, Commerce, and Arts without overwriting existing records.
               </p>
             </div>
             <button
               type="button"
               disabled={initializing}
               onClick={() => void handleInitFlagship()}
-              className="px-5 py-2.5 text-[12.5px] font-medium bg-[#181817] text-[#F6F4EF] rounded-[2px] hover:bg-[#2F2E2C] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              className="px-5 py-2.5 text-[12.5px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
-              {initializing
-                ? 'Initializing…'
-                : 'Initialize Flagship Multi-Domain Catalog'}
+              {initializing ? 'Initializing…' : 'Initialize Catalog'}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
-            {/* AI Custom Role Generator Form */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
             <div className="space-y-5">
               <form
                 onSubmit={(e) => void handleGenerateRole(e)}
-                className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-6 space-y-4"
+                className="glass-panel rounded-[12px] p-6 space-y-4"
               >
-                <div className="border-b border-[#D6D1C7] pb-3">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#C83E2B]">
-                    Gemini-Powered Blueprint Builder
+                <div className="border-b border-white/[0.08] pb-3">
+                  <p className="text-[11px] font-medium text-[#C6FF4D]">
+                    Blueprint Builder
                   </p>
-                  <h2 className="font-display text-2xl text-[#181817] mt-0.5">
+                  <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#F5F5F5] mt-0.5">
                     Generate Custom Role
                   </h2>
                 </div>
 
                 <div className="space-y-1">
-                  <label
-                    htmlFor="gen-role-title"
-                    className="font-mono text-[10.5px] uppercase text-[#5C5852]"
-                  >
+                  <label htmlFor="gen-role-title" className="text-[12px] text-[#A4A8B0]">
                     Role Title
                   </label>
                   <input
@@ -1074,24 +1074,21 @@ export function ReviewPage() {
                     required
                     value={genRoleTitle}
                     onChange={(e) => setGenRoleTitle(e.target.value)}
-                    placeholder="e.g. Clinical Data Analyst, People Ops Associate, Accessibility Designer"
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] text-[#181817]"
+                    placeholder="e.g. Clinical Data Analyst, Product Designer"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label
-                      htmlFor="gen-domain"
-                      className="font-mono text-[10.5px] uppercase text-[#5C5852]"
-                    >
-                      Domain Track
+                    <label htmlFor="gen-domain" className="text-[12px] text-[#A4A8B0]">
+                      Track
                     </label>
                     <select
                       id="gen-domain"
                       value={genDomain}
                       onChange={(e) => handleGenDomainChange(e.target.value as SkillDomain)}
-                      className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] text-[#181817]"
+                      className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                     >
                       {SKILL_DOMAINS.map((d) => (
                         <option key={d} value={d}>
@@ -1101,26 +1098,23 @@ export function ReviewPage() {
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label
-                      htmlFor="gen-check-type"
-                      className="font-mono text-[10.5px] uppercase text-[#5C5852]"
-                    >
+                    <label htmlFor="gen-check-type" className="text-[12px] text-[#A4A8B0]">
                       Verification Mode
                     </label>
                     <select
                       id="gen-check-type"
                       value={genCheckType}
                       onChange={(e) => setGenCheckType(e.target.value as CheckType)}
-                      className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px] text-[#181817]"
+                      className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                     >
-                      <option value="code_and_video">Code + Video Defense</option>
-                      <option value="case_and_video">Case Brief + Video Defense</option>
+                      <option value="code_and_video">Code &amp; Video Defense</option>
+                      <option value="case_and_video">Case Brief &amp; Video Defense</option>
                     </select>
                   </div>
                 </div>
 
                 {genError && (
-                  <div className="p-3 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] text-[12px] text-[#7E2317]">
+                  <div className="p-3 border border-red-400/35 bg-red-950/40 rounded-[6px] text-[12px] text-red-200">
                     {genError}
                   </div>
                 )}
@@ -1128,133 +1122,83 @@ export function ReviewPage() {
                 <button
                   type="submit"
                   disabled={generatingRole}
-                  className="w-full py-2.5 text-[12.5px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] hover:bg-[#AD3423] cursor-pointer disabled:opacity-50"
+                  className="w-full py-2.5 text-[12.5px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] cursor-pointer disabled:opacity-50"
                 >
-                  {generatingRole
-                    ? 'Generating 3-Step Roadmap, Task & Rubric…'
-                    : 'Generate Custom Role Blueprint'}
+                  {generatingRole ? 'Generating Blueprint…' : 'Generate Role Blueprint'}
                 </button>
               </form>
 
-              {/* Generated Blueprint Preview */}
               {generatedPreview && (
-                <div className="border border-[#1F513B] bg-[#EFF4F1]/45 rounded-[3px] p-5 space-y-4">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#1F513B]/30 pb-2.5">
+                <div className="glass-panel rounded-[12px] p-5 space-y-4 border border-emerald-400/30">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.08] pb-2.5">
                     <div>
-                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#1F513B]">
+                      <p className="text-[11px] font-medium text-emerald-300">
                         Ready in Workspace · {generatedPreview.domain}
                       </p>
-                      <h3 className="font-display text-2xl text-[#181817]">
+                      <h3 className="text-xl font-semibold text-[#F5F5F5]">
                         {generatedPreview.title}
                       </h3>
                     </div>
                     <Link
                       to={`/workspace?domain=${encodeURIComponent(generatedPreview.domain)}`}
-                      className="font-mono text-[11px] uppercase text-[#1F513B] underline"
+                      className="text-[12px] font-medium text-[#C6FF4D] hover:underline"
                     >
-                      Open in Workspace →
+                      Open in Workspace
                     </Link>
                   </div>
-
-                  <p className="text-[13px] leading-relaxed text-[#181817]">
+                  <p className="text-[13px] leading-relaxed text-[#A4A8B0]">
                     {generatedPreview.taskBrief}
                   </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {generatedPreview.roadmap.map((step) => (
-                      <div
-                        key={step.stage}
-                        className="p-3 bg-[#FBFAF6] border border-[#D6D1C7] rounded-[2px] space-y-1"
-                      >
-                        <p className="font-mono text-[9.5px] uppercase text-[#C83E2B]">
-                          {step.stage} · {step.estimatedHours}h
-                        </p>
-                        <p className="text-[12.5px] font-medium text-[#181817]">{step.title}</p>
-                        <p className="text-[11.5px] text-[#5C5852]">{step.outcome}</p>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#5C5852]">
-                      4-Point Rubric
-                    </p>
-                    <ul className="divide-y divide-[#D6D1C7] border border-[#D6D1C7] bg-[#FBFAF6] rounded-[2px]">
-                      {generatedPreview.rubric.map((r) => (
-                        <li
-                          key={r.criterion}
-                          className="px-3 py-2 flex items-baseline justify-between gap-3 text-[12px]"
-                        >
-                          <div>
-                            <strong className="text-[#181817]">{r.criterion}</strong>{' '}
-                            <span className="text-[#5C5852]">— {r.guidance}</span>
-                          </div>
-                          <span className="font-mono text-[11px] text-[#1F513B] shrink-0 tabular-nums">
-                            {r.maxPoints} pts
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
                 </div>
               )}
             </div>
 
-            {/* Create Custom Opportunity Form */}
             <form
               onSubmit={(e) => void handleCreateOpportunity(e)}
-              className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-6 space-y-4 h-fit"
+              className="glass-panel rounded-[12px] p-6 space-y-4 h-fit"
             >
-              <h2 className="font-display text-2xl text-[#181817] border-b border-[#D6D1C7] pb-3">
-                Create Campus Opportunity
+              <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#F5F5F5] border-b border-white/[0.08] pb-3">
+                Publish Opportunity
               </h2>
               <div className="space-y-1">
-                <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                  Role Title
-                </label>
+                <label className="text-[12px] text-[#A4A8B0]">Role Title</label>
                 <input
                   required
                   value={opTitle}
                   onChange={(e) => setOpTitle(e.target.value)}
-                  placeholder="Bioinformatics Data Fellow — Campus Lab"
-                  className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                  placeholder="Bioinformatics Data Fellow"
+                  className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Organization
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Organization</label>
                   <input
                     required
                     value={opOrg}
                     onChange={(e) => setOpOrg(e.target.value)}
                     placeholder="Genomics Lab"
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Type
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Category</label>
                   <select
                     value={opType}
                     onChange={(e) => setOpType(e.target.value)}
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   >
-                    <option>Hackathon Team</option>
-                    <option>Campus Engineering Club</option>
-                    <option>Verified Peer Tutor</option>
-                    <option>Community Tech Clinic</option>
-                    <option>Paid Campus Lab Assistant</option>
+                    <option value="Paid Campus Lab Assistant">Paid Lab Assistant</option>
+                    <option value="Campus Engineering Club">Engineering Collective</option>
+                    <option value="Verified Peer Tutor">Verified Peer Tutor</option>
+                    <option value="Community Tech Clinic">Technical Clinic</option>
+                    <option value="Hackathon Team">Project Sprint Team</option>
                   </select>
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Track
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Track</label>
                   <select
                     value={opTrack}
                     onChange={(e) => {
@@ -1262,7 +1206,7 @@ export function ReviewPage() {
                       setOpTrack(next);
                       setOpDomain(next);
                     }}
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   >
                     {SKILL_DOMAINS.map((d) => (
                       <option key={d} value={d}>
@@ -1272,103 +1216,90 @@ export function ReviewPage() {
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Domain Tag
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Domain</label>
                   <input
                     required
                     value={opDomain}
                     onChange={(e) => setOpDomain(e.target.value)}
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Min Score
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Min Score</label>
                   <input
                     type="number"
                     min={0}
                     max={100}
                     value={opMinScore}
                     onChange={(e) => setOpMinScore(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Stipend / ROI
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Compensation</label>
                   <input
                     required
                     value={opStipend}
                     onChange={(e) => setOpStipend(e.target.value)}
-                    placeholder="$20/hr · 8 hrs/week"
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    placeholder="$20/hr · 8 hrs/wk"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                    Location
-                  </label>
+                  <label className="text-[12px] text-[#A4A8B0]">Location</label>
                   <input
                     required
                     value={opLocation}
                     onChange={(e) => setOpLocation(e.target.value)}
-                    className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                    className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                   />
                 </div>
               </div>
               <div className="space-y-1">
-                <label className="font-mono text-[10.5px] uppercase text-[#5C5852]">
-                  Description
-                </label>
+                <label className="text-[12px] text-[#A4A8B0]">Description</label>
                 <textarea
                   required
                   rows={3}
                   value={opDescription}
                   onChange={(e) => setOpDescription(e.target.value)}
-                  placeholder="Describe the team mission, weekly expectations, and how verified transcripts unlock eligibility."
-                  className="w-full px-3 py-2 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                  placeholder="Describe team scope, expectations, and qualification criteria…"
+                  className="w-full px-3 py-2 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[6px] text-[#F5F5F5]"
                 />
               </div>
               <button
                 type="submit"
                 disabled={creatingOpp}
-                className="w-full py-2.5 text-[12.5px] font-medium bg-[#181817] text-[#F6F4EF] rounded-[2px] hover:bg-[#2F2E2C] cursor-pointer disabled:opacity-50"
+                className="w-full py-2.5 text-[12.5px] font-semibold border border-white/[0.16] bg-[#0B0D11] text-[#F5F5F5] rounded-[8px] hover:border-[#C6FF4D]/55 cursor-pointer disabled:opacity-50"
               >
-                {creatingOpp ? 'Publishing Role…' : 'Publish Opportunity to Firestore'}
+                {creatingOpp ? 'Publishing…' : 'Publish Opportunity'}
               </button>
             </form>
           </div>
 
-          {/* Active Multi-Domain Catalog Ledger */}
           <section className="space-y-3">
-            <h2 className="font-mono text-[11px] uppercase tracking-[0.12em] text-[#5C5852]">
-              Active Curriculum Blueprints ({curricula.length})
+            <h2 className="text-[13px] font-semibold text-[#F5F5F5]">
+              Active Role Blueprints ({curricula.length})
             </h2>
-            <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] divide-y divide-[#D6D1C7]">
+            <div className="glass-panel rounded-[12px] divide-y divide-white/[0.08] overflow-hidden">
               {curricula.map((c) => (
                 <div
                   key={c.id}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
                 >
                   <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#5C5852]">
-                      {c.domain} · {c.checkType === 'code_and_video' ? 'Code + Video' : 'Case + Video'}{' '}
-                      · {c.difficulty} · {c.estimatedMinutes} min
-                      {c.isAiGenerated ? ' · AI Generated' : ' · Flagship'}
+                    <p className="font-mono text-[11px] text-[#A4A8B0]">
+                      {c.domain} · {c.checkType === 'code_and_video' ? 'Code' : 'Case'} · {c.difficulty} · {c.estimatedMinutes}m
                     </p>
-                    <p className="text-[15px] font-medium text-[#181817] mt-0.5">{c.title}</p>
-                    <p className="text-[12.5px] text-[#5C5852]">{c.roleTitle}</p>
+                    <p className="text-[15px] font-medium text-[#F5F5F5] mt-0.5">{c.title}</p>
+                    <p className="text-[12.5px] text-[#A4A8B0]">{c.roleTitle}</p>
                   </div>
                   <Link
                     to={`/workspace?domain=${encodeURIComponent(c.domain)}`}
-                    className="font-mono text-[11px] uppercase text-[#C83E2B] hover:underline whitespace-nowrap shrink-0"
+                    className="text-[12px] font-medium text-[#C6FF4D] hover:underline whitespace-nowrap shrink-0"
                   >
-                    Launch Check →
+                    Open Check
                   </Link>
                 </div>
               ))}

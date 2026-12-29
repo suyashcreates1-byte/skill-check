@@ -1,6 +1,6 @@
 {
   "name": "SkillCheck",
-  "description": "Hardware-attested, privacy-preserving skill verification for students, campus clubs, hackathon teams, and local community programs.",
+  "description": "Tamper-evident proof of real ability across engineering, biology, commerce, and design — without exposing proprietary code or private video.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

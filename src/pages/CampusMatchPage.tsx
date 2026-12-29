@@ -11,11 +11,11 @@ import type {
 
 const CATEGORY_FILTERS = [
   { id: 'All', label: 'All' },
-  { id: 'Hackathon Team', label: 'Hackathon Teams' },
-  { id: 'Campus Engineering Club', label: 'Campus Clubs' },
-  { id: 'Verified Peer Tutor', label: 'Peer Tutoring' },
-  { id: 'Community Tech Clinic', label: 'Community Clinics' },
-  { id: 'Paid Campus Lab Assistant', label: 'Paid Campus Roles' },
+  { id: 'Paid Campus Lab Assistant', label: 'Paid Roles' },
+  { id: 'Campus Engineering Club', label: 'Collectives' },
+  { id: 'Community Tech Clinic', label: 'Clinics' },
+  { id: 'Verified Peer Tutor', label: 'Tutoring' },
+  { id: 'Hackathon Team', label: 'Sprint Teams' },
 ];
 
 interface MatchEntry {
@@ -23,18 +23,18 @@ interface MatchEntry {
   matchedReceipt: SkillReceipt | null;
 }
 
-function badgeClass(status: ApplicationStatus) {
-  if (status === 'approved') return 'border-[#1F513B] bg-[#EFF4F1] text-[#1F513B]';
-  if (status === 'revision_requested') return 'border-[#9A6B16] bg-[#FAF4E8] text-[#7A520D]';
-  if (status === 'rejected') return 'border-[#C83E2B] bg-[#FBECE9] text-[#7E2317]';
-  return 'border-[#181817] bg-[#ECE8DF] text-[#181817]';
+function statusPillClass(status: ApplicationStatus) {
+  if (status === 'approved') return 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300';
+  if (status === 'revision_requested') return 'border-amber-400/35 bg-amber-500/12 text-amber-300';
+  if (status === 'rejected') return 'border-red-400/35 bg-red-500/12 text-red-300';
+  return 'border-white/[0.16] bg-white/[0.06] text-[#F5F5F5]';
 }
 
 function statusText(status: ApplicationStatus) {
-  if (status === 'approved') return 'APPROVED';
-  if (status === 'revision_requested') return 'REVISION REQUESTED';
-  if (status === 'rejected') return 'REJECTED';
-  return 'PENDING HUMAN REVIEW';
+  if (status === 'approved') return 'Approved';
+  if (status === 'revision_requested') return 'Revision Requested';
+  if (status === 'rejected') return 'Rejected';
+  return 'Pending Review';
 }
 
 export function CampusMatchPage() {
@@ -140,7 +140,7 @@ export function CampusMatchPage() {
       setModalEntry(null);
       setApplicantNote('');
       setAppSuccess(
-        `Application submitted (${appId}) for Human Review using receipt ${r.serialNumber}.`
+        `Application submitted (${appId}) for review using credential ${r.serialNumber}.`
       );
       await loadMyApplications();
     } catch (err) {
@@ -155,32 +155,31 @@ export function CampusMatchPage() {
   return (
     <div className="max-w-[1280px] mx-auto px-5 sm:px-8 py-10 sm:py-12 space-y-6">
       {/* Header */}
-      <div className="pb-6 border-b border-[#D6D1C7] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="pb-6 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="font-mono text-[11px] tracking-[0.12em] uppercase text-[#5C5852]">
-            Zero-Leak Opportunity Matching · Human Reviewed
+          <p className="text-[12px] font-medium text-[#C6FF4D]">
+            Zero-Leak Matching · Human Reviewed
           </p>
-          <h1 className="font-display text-4xl text-[#181817] mt-1.5">
-            Campus &amp; Community Match
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] text-[#F5F5F5] mt-1.5">
+            Opportunity Match
           </h1>
-          <p className="text-[14px] text-[#5C5852] mt-2 max-w-[66ch]">
-            Apply to campus teams, fellowships, and paid roles using real Firestore receipts and video walkthrough proof. Raw source code remains private and hashed.
+          <p className="text-[14px] text-[#A4A8B0] mt-2 max-w-[66ch]">
+            Apply directly to research roles, teams, and paid positions with verified credentials while keeping raw source code private.
           </p>
         </div>
         {!user && (
           <button
             type="button"
             onClick={() => void signInWithGoogle()}
-            className="px-4 py-2 text-[12px] font-medium bg-[#C83E2B] text-[#F6F4EF] rounded-[2px] cursor-pointer whitespace-nowrap self-start sm:self-end"
+            className="px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] cursor-pointer whitespace-nowrap self-start sm:self-end"
           >
-            Sign in with Google to Match
+            Sign in to Match
           </button>
         )}
       </div>
 
-      {/* Inline Toast Banners */}
       {appSuccess && (
-        <div className="p-3.5 border border-[#1F513B] bg-[#EFF4F1] rounded-[2px] text-[12.5px] text-[#1F513B] flex items-center justify-between gap-4">
+        <div className="p-3.5 border border-emerald-400/35 bg-emerald-950/35 rounded-[8px] text-[12.5px] text-emerald-200 flex items-center justify-between gap-4">
           <span>{appSuccess}</span>
           <button type="button" onClick={() => setAppSuccess(null)} className="font-mono text-[11px] underline cursor-pointer">
             Dismiss
@@ -188,7 +187,7 @@ export function CampusMatchPage() {
         </div>
       )}
       {appError && (
-        <div className="p-3.5 border border-[#C83E2B] bg-[#FBECE9] rounded-[2px] text-[12.5px] text-[#7E2317] flex items-center justify-between gap-4">
+        <div className="p-3.5 border border-red-400/35 bg-red-950/40 rounded-[8px] text-[12.5px] text-red-200 flex items-center justify-between gap-4">
           <span>{appError}</span>
           <button type="button" onClick={() => setAppError(null)} className="font-mono text-[11px] underline cursor-pointer">
             Dismiss
@@ -196,47 +195,45 @@ export function CampusMatchPage() {
         </div>
       )}
 
-      {/* My Applications & Human Review Status Ledger */}
+      {/* My Applications */}
       {user && (
-        <section className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] divide-y divide-[#D6D1C7]">
-          <div className="px-5 py-3 flex items-center justify-between gap-3">
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#181817]">
-              My Applications &amp; Human Review Status ({applications.length})
+        <section className="glass-panel rounded-[12px] divide-y divide-white/[0.08] overflow-hidden">
+          <div className="px-5 py-3.5 flex items-center justify-between gap-3 bg-white/[0.02]">
+            <h2 className="text-[13px] font-semibold text-[#F5F5F5]">
+              My Applications ({applications.length})
             </h2>
             <button
               type="button"
               onClick={() => void loadMyApplications()}
-              className="font-mono text-[10.5px] text-[#5C5852] underline hover:text-[#181817] cursor-pointer"
+              className="text-[12px] text-[#A4A8B0] hover:text-[#F5F5F5] cursor-pointer"
             >
-              Refresh Status
+              Refresh
             </button>
           </div>
           {loadingApps ? (
-            <p className="px-5 py-4 text-[13px] text-[#5C5852]">Loading your applications…</p>
+            <p className="px-5 py-4 text-[13px] text-[#A4A8B0]">Loading applications…</p>
           ) : applications.length === 0 ? (
-            <p className="px-5 py-4 text-[13px] text-[#5C5852]">
-              No applications submitted yet. Unlock an opportunity below and click <strong>Apply with Zero-Leak Proof</strong>.
+            <p className="px-5 py-4 text-[13px] text-[#A4A8B0]">
+              No applications submitted yet. Unlock a matching role below to apply with your credential.
             </p>
           ) : (
             applications.map((app) => (
               <div key={app.id} className="px-5 py-4 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-[14px] font-medium text-[#181817]">{app.opportunityTitle}</p>
-                    <p className="font-mono text-[11px] text-[#5C5852]">
-                      Receipt {app.receiptId} · Score {app.receiptScore}/100
+                    <p className="text-[14px] font-medium text-[#F5F5F5]">{app.opportunityTitle}</p>
+                    <p className="font-mono text-[11px] text-[#A4A8B0]">
+                      {app.receiptId} · Score {app.receiptScore}/100
                       {app.reviewerName ? ` · Reviewed by ${app.reviewerName}` : ''}
                     </p>
                   </div>
-                  <span className={`font-mono text-[10.5px] font-semibold px-2.5 py-1 border rounded-[2px] ${badgeClass(app.status)}`}>
+                  <span className={`font-mono text-[10.5px] font-medium px-2.5 py-0.5 border rounded-full ${statusPillClass(app.status)}`}>
                     {statusText(app.status)}
                   </span>
                 </div>
                 {app.humanRubricNotes && (
-                  <p className="text-[13px] text-[#181817] bg-[#F6F4EF] border-l-2 border-[#1F513B] pl-3 py-1.5">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#5C5852] mr-2">
-                      Reviewer Feedback:
-                    </span>
+                  <p className="text-[12.5px] text-[#F5F5F5]/90 bg-[#0B0D11]/85 border border-white/[0.08] rounded-[6px] px-3.5 py-2">
+                    <span className="text-[#A4A8B0] mr-2">Feedback:</span>
                     {app.humanRubricNotes}
                   </p>
                 )}
@@ -246,9 +243,9 @@ export function CampusMatchPage() {
         </section>
       )}
 
-      {/* Filter & Summary Strip */}
-      <div className="py-4 border-b border-[#D6D1C7] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Filters */}
+      <div className="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 glass-panel rounded-[8px] w-fit">
           {CATEGORY_FILTERS.map((cat) => {
             const active = categoryFilter === cat.id;
             return (
@@ -256,10 +253,10 @@ export function CampusMatchPage() {
                 key={cat.id}
                 type="button"
                 onClick={() => setCategoryFilter(cat.id)}
-                className={`px-3 py-1.5 text-[12px] font-medium rounded-[2px] border transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-1.5 text-[12px] font-medium rounded-[6px] transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#181817] text-[#F6F4EF] border-[#181817]'
-                    : 'bg-transparent text-[#5C5852] border-[#D6D1C7] hover:text-[#181817] hover:border-[#181817]'
+                    ? 'bg-[#C6FF4D] text-[#08090B]'
+                    : 'text-[#A4A8B0] hover:text-[#F5F5F5]'
                 }`}
               >
                 {cat.label}
@@ -268,32 +265,34 @@ export function CampusMatchPage() {
           })}
         </div>
 
-        <p className="font-mono text-[11px] tracking-[0.06em] text-[#181817] tabular-nums whitespace-nowrap">
-          TRACK: {selectedDomain.toUpperCase()} · UNLOCKED: {unlockedCount} /{' '}
-          {filteredOpportunities.length}
+        <p className="font-mono text-[11.5px] text-[#A4A8B0] tabular-nums whitespace-nowrap">
+          Track: <span className="text-[#F5F5F5]">{selectedDomain}</span> · Unlocked:{' '}
+          <span className="text-[#C6FF4D] font-semibold">
+            {unlockedCount}/{filteredOpportunities.length}
+          </span>
         </p>
       </div>
 
-      {/* Opportunities Ledger */}
+      {/* Opportunities Grid */}
       {catalogLoading && filteredOpportunities.length === 0 ? (
-        <p className="py-10 text-sm text-[#5C5852]">Loading opportunities from Cloud Firestore…</p>
+        <p className="py-10 text-sm text-[#A4A8B0]">Loading opportunities…</p>
       ) : filteredOpportunities.length === 0 ? (
-        <div className="border border-[#D6D1C7] bg-[#FBFAF6] rounded-[3px] p-10 space-y-3">
-          <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-[#C83E2B]">
-            No {selectedDomain} Opportunities Published Yet
+        <div className="glass-panel rounded-[12px] p-10 space-y-3">
+          <p className="text-[12px] font-medium text-[#C6FF4D]">
+            No {selectedDomain} Roles Yet
           </p>
-          <p className="text-[14px] text-[#5C5852] max-w-[60ch]">
-            Switch domains using the header selector, or enter a recruiter/judge invite code at the Reviewer Desk to initialize the flagship multi-domain catalog or publish a role.
+          <p className="text-[14px] text-[#A4A8B0] max-w-[60ch]">
+            Switch domains using the top bar selector, or publish a role from the Reviewer Desk.
           </p>
           <Link
             to="/review"
-            className="inline-block px-4 py-2 text-[12px] font-medium bg-[#181817] text-[#F6F4EF] rounded-[2px]"
+            className="inline-block px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px]"
           >
-            Open Reviewer Desk →
+            Open Reviewer Desk
           </Link>
         </div>
       ) : (
-        <div className="divide-y divide-[#D6D1C7] border-b border-[#D6D1C7]">
+        <div className="space-y-4">
           {visibleEntries.map((entry) => {
             const { opportunity: opp, matchedReceipt } = entry;
             const existingApp = appliedByOpp.get(opp.id);
@@ -302,42 +301,41 @@ export function CampusMatchPage() {
             return (
               <article
                 key={opp.id}
-                className="py-7 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start"
+                className="glass-panel rounded-[12px] p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start"
               >
-                <div className="lg:col-span-7 space-y-2">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#5C5852]">
-                    <span>{opp.type}</span>
+                <div className="lg:col-span-8 space-y-2">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[#A4A8B0]">
+                    <span>{opp.orgName}</span>
                     <span aria-hidden="true">·</span>
                     <span>{opp.locationType}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="text-[#1F513B] font-medium">{opp.estimatedStipendOrRoi}</span>
+                    <span className="font-mono text-[#C6FF4D]">{opp.estimatedStipendOrRoi}</span>
                   </div>
-                  <h2 className="font-display text-[26px] leading-snug text-[#181817]">
+                  <h2 className="text-xl sm:text-2xl font-semibold tracking-[-0.02em] text-[#F5F5F5]">
                     {opp.title}
                   </h2>
-                  <p className="text-[13px] font-medium text-[#181817]">{opp.orgName}</p>
-                  <p className="text-[13.5px] leading-[1.65] text-[#5C5852] max-w-[64ch]">
+                  <p className="text-[13.5px] leading-[1.65] text-[#A4A8B0] max-w-[66ch]">
                     {opp.description}
                   </p>
                 </div>
 
-                <div className="lg:col-span-5 lg:text-right flex flex-col lg:items-end justify-between gap-3 pt-1">
+                <div className="lg:col-span-4 lg:text-right flex flex-col lg:items-end justify-between gap-3 pt-1">
                   {existingApp ? (
                     <>
-                      <span className={`font-mono text-[10.5px] font-semibold px-2.5 py-1 border rounded-[2px] ${badgeClass(existingApp.status)}`}>
+                      <span className={`font-mono text-[10.5px] font-medium px-2.5 py-1 border rounded-full ${statusPillClass(existingApp.status)}`}>
                         {statusText(existingApp.status)}
                       </span>
-                      <p className="font-mono text-[11.5px] text-[#5C5852]">
-                        Submitted with {existingApp.receiptId}
+                      <p className="font-mono text-[11px] text-[#A4A8B0]">
+                        {existingApp.receiptId}
                       </p>
                     </>
                   ) : isUnlocked && matchedReceipt ? (
                     <>
-                      <span className="font-mono text-[10.5px] font-semibold tracking-[0.12em] uppercase text-[#1F513B] border border-[#1F513B] bg-[#EFF4F1] px-2.5 py-1 rounded-[2px]">
-                        ELIGIBLE · RECEIPT MATCHED
+                      <span className="font-mono text-[10.5px] font-medium text-[#C6FF4D] border border-[#C6FF4D]/35 bg-[#C6FF4D]/10 px-2.5 py-1 rounded-full">
+                        Eligible · Matched
                       </span>
-                      <p className="font-mono text-[11.5px] text-[#5C5852] tabular-nums">
-                        Matched via {matchedReceipt.serialNumber} · Score {matchedReceipt.score}/100
+                      <p className="font-mono text-[11px] text-[#A4A8B0] tabular-nums">
+                        {matchedReceipt.serialNumber} · {matchedReceipt.score}/100
                       </p>
                       <button
                         type="button"
@@ -345,21 +343,21 @@ export function CampusMatchPage() {
                           setApplicantNote('');
                           setModalEntry(entry);
                         }}
-                        className="mt-1 px-4 py-2 text-[12px] font-medium bg-[#1F513B] text-[#F6F4EF] rounded-[2px] hover:bg-[#173E2D] transition-colors whitespace-nowrap cursor-pointer"
+                        className="mt-1 px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        Apply with Zero-Leak Proof
+                        Apply with Proof
                       </button>
                     </>
                   ) : (
                     <>
-                      <span className="font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase text-[#5C5852] border border-[#D6D1C7] bg-[#ECE8DF]/70 px-2.5 py-1 rounded-[2px]">
-                        REQUIRES {opp.requiredDomain} &gt;= {opp.minScore}
+                      <span className="font-mono text-[11px] text-[#A4A8B0]">
+                        Requires {opp.requiredDomain} {opp.minScore}+
                       </span>
                       <Link
                         to={`/workspace?domain=${encodeURIComponent(opp.requiredDomain)}`}
-                        className="mt-1 px-4 py-2 text-[12px] font-medium border border-[#181817] bg-[#F6F4EF] text-[#181817] rounded-[2px] hover:bg-[#181817] hover:text-[#F6F4EF] transition-colors whitespace-nowrap"
+                        className="mt-1 px-4 py-2 text-[12px] font-medium border border-white/[0.14] bg-[#0B0D11]/85 text-[#F5F5F5] rounded-[6px] hover:border-[#C6FF4D]/50 transition-colors whitespace-nowrap"
                       >
-                        Verify Skill in Workspace →
+                        Verify in Workspace
                       </Link>
                     </>
                   )}
@@ -373,72 +371,69 @@ export function CampusMatchPage() {
       {/* Zero-Leak Application Modal */}
       {modalEntry && modalEntry.matchedReceipt && (
         <div
-          className="fixed inset-0 z-50 bg-[#181817]/45 flex items-center justify-center p-4 sm:p-6"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6"
           role="dialog"
           aria-modal="true"
           onClick={() => setModalEntry(null)}
         >
           <div
-            className="w-full max-w-[740px] max-h-[92vh] overflow-y-auto bg-[#FBFAF6] border border-[#181817] rounded-[3px] p-6 sm:p-8 space-y-5"
+            className="w-full max-w-[720px] max-h-[92vh] overflow-y-auto bg-[#111318]/95 backdrop-blur-md border border-white/[0.12] rounded-[12px] p-6 sm:p-8 space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="pb-4 border-b border-[#D6D1C7] flex items-start justify-between gap-4">
+            <div className="pb-4 border-b border-white/[0.08] flex items-start justify-between gap-4">
               <div>
-                <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-[#1F513B]">
+                <p className="text-[12px] font-medium text-[#C6FF4D]">
                   Zero-Leak Application Packet
                 </p>
-                <h2 className="font-display text-3xl text-[#181817] mt-1">
-                  Apply for Human Review
+                <h2 className="text-2xl font-semibold tracking-[-0.02em] text-[#F5F5F5] mt-1">
+                  Apply for Review
                 </h2>
-                <p className="text-[13px] text-[#5C5852] mt-1">
+                <p className="text-[13px] text-[#A4A8B0] mt-1">
                   {modalEntry.opportunity.title} · {modalEntry.opportunity.orgName}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModalEntry(null)}
-                className="font-mono text-[11px] text-[#5C5852] hover:text-[#181817] px-2 py-1 border border-[#D6D1C7] rounded-[2px] cursor-pointer"
+                className="text-[12px] text-[#A4A8B0] hover:text-[#F5F5F5] px-2.5 py-1 border border-white/[0.12] rounded-[6px] cursor-pointer"
               >
                 Close
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 border border-[#D6D1C7] rounded-[3px] divide-y md:divide-y-0 md:divide-x divide-[#D6D1C7]">
-              <div className="p-4 bg-[#EFF4F1]/45 space-y-2 text-[12.5px]">
-                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#1F513B]">
+            <div className="grid grid-cols-1 md:grid-cols-2 border border-white/[0.08] rounded-[8px] divide-y md:divide-y-0 md:divide-x divide-white/[0.08] overflow-hidden">
+              <div className="p-4 bg-emerald-500/[0.05] space-y-2 text-[12.5px]">
+                <p className="text-[11px] font-semibold text-emerald-300">
                   Shared With Reviewer
                 </p>
-                <p className="font-mono">Receipt: <strong>{modalEntry.matchedReceipt.serialNumber}</strong></p>
-                <p className="font-mono">Score: <strong>{modalEntry.matchedReceipt.score}/100</strong></p>
-                <p className="font-mono">
-                  Video Proof: {modalEntry.matchedReceipt.videoEvidenceId ? 'Attached (authenticated read)' : 'None attached'}
+                <p className="font-mono text-[#F5F5F5]">Credential: {modalEntry.matchedReceipt.serialNumber}</p>
+                <p className="font-mono text-[#F5F5F5]">Score: {modalEntry.matchedReceipt.score}/100</p>
+                <p className="text-[#A4A8B0]">
+                  {modalEntry.matchedReceipt.videoEvidenceId ? 'Video defense attached (authenticated read)' : 'No video attached'}
                 </p>
-                <p className="text-[#5C5852]">1-sentence reasoning explanation &amp; process milestones</p>
+                <p className="text-[#A4A8B0]">Explanation &amp; process milestones</p>
               </div>
-              <div className="p-4 bg-[#F6F4EF] space-y-2 text-[12.5px]">
-                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#C83E2B]">
+              <div className="p-4 bg-[#0B0D11]/85 space-y-2 text-[12.5px]">
+                <p className="text-[11px] font-semibold text-[#F5F5F5]">
                   Kept Strictly Private
                 </p>
-                <p>Raw student source code (SHA-256 hash only)</p>
-                <p>Unpublished repository files</p>
-                <p>Public access to raw video walkthrough bytes</p>
+                <p className="text-[#A4A8B0]">Raw source code (SHA-256 hash only)</p>
+                <p className="text-[#A4A8B0]">Unpublished repository files</p>
+                <p className="text-[#A4A8B0]">Public access to raw video bytes</p>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="applicant-note"
-                className="block font-mono text-[11px] uppercase tracking-[0.1em] text-[#5C5852]"
-              >
-                Optional Note for Human Reviewer
+              <label htmlFor="applicant-note" className="block text-[12px] text-[#A4A8B0]">
+                Optional Note for Reviewer
               </label>
               <textarea
                 id="applicant-note"
                 rows={3}
                 value={applicantNote}
                 onChange={(e) => setApplicantNote(e.target.value)}
-                placeholder="Share availability or why you are interested in this team…"
-                className="w-full p-3 text-[13px] bg-[#FAF8F3] border border-[#D6D1C7] rounded-[2px]"
+                placeholder="Share availability or brief context…"
+                className="w-full p-3 text-[13px] bg-[#0B0D11]/95 border border-white/[0.1] rounded-[8px] text-[#F5F5F5] focus:outline-none focus:border-[#C6FF4D]/50"
               />
             </div>
 
@@ -446,7 +441,7 @@ export function CampusMatchPage() {
               <button
                 type="button"
                 onClick={() => setModalEntry(null)}
-                className="px-4 py-2 text-[12px] font-medium border border-[#D6D1C7] rounded-[2px] cursor-pointer"
+                className="px-4 py-2 text-[12px] font-medium border border-white/[0.12] text-[#F5F5F5] rounded-[6px] cursor-pointer"
               >
                 Cancel
               </button>
@@ -454,9 +449,9 @@ export function CampusMatchPage() {
                 type="button"
                 disabled={submittingApp}
                 onClick={() => void handleSubmitApplication()}
-                className="px-5 py-2 text-[12px] font-medium bg-[#1F513B] text-[#F6F4EF] rounded-[2px] hover:bg-[#173E2D] cursor-pointer disabled:opacity-50"
+                className="px-5 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] cursor-pointer disabled:opacity-50"
               >
-                {submittingApp ? 'Submitting…' : 'Submit Application to Reviewer Desk'}
+                {submittingApp ? 'Submitting…' : 'Submit Application'}
               </button>
             </div>
           </div>

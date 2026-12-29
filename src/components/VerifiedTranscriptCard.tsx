@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import type { SkillReceipt } from '../types/skillcheck';
 
 interface VerifiedTranscriptCardProps {
@@ -8,7 +9,7 @@ interface VerifiedTranscriptCardProps {
 }
 
 function truncateHash(hash: string) {
-  if (hash.length <= 20) return hash;
+  if (hash.length <= 22) return hash;
   return `${hash.slice(0, 14)}…${hash.slice(-8)}`;
 }
 
@@ -25,139 +26,126 @@ export function VerifiedTranscriptCard({
 }: VerifiedTranscriptCardProps) {
   return (
     <article
-      className="transcript-sheet border border-[#D6D1C7] rounded-[3px] p-6 sm:p-7 relative overflow-hidden"
-      aria-label={`Verified Skill Transcript ${receipt.serialNumber}`}
+      className="credential-sheet rounded-[12px] p-6 sm:p-7 relative overflow-hidden"
+      aria-label={`Verified Skill Credential ${receipt.serialNumber}`}
     >
       {/* Top registry row */}
-      <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#D6D1C7]">
+      <div className="flex items-start justify-between gap-4 pb-5 border-b border-white/[0.08]">
         <div>
-          <p className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#5C5852]">
-            Verified Skill Transcript
+          <p className="text-[11px] font-medium text-[#A4A8B0]">
+            Verified Skill Credential
           </p>
-          <p className="font-mono text-sm font-semibold text-[#181817] mt-1 tabular-nums">
+          <p className="font-mono text-[13px] font-medium text-[#F5F5F5] mt-1 tabular-nums">
             {receipt.serialNumber}
           </p>
         </div>
 
-        {/* Ink-stamp attestation seal */}
+        {/* High-contrast ECDSA P-256 Verified Seal */}
         <div
-          className="stamp-seal border-2 border-[#1F513B] text-[#1F513B] px-2.5 py-1 rounded-[2px] font-mono text-[10px] font-semibold tracking-[0.16em] uppercase select-none shrink-0"
-          aria-label="Attestation verified stamp"
+          className="crypto-seal inline-flex items-center gap-1.5 bg-[#C6FF4D]/12 text-[#C6FF4D] px-2.5 py-1 rounded-[6px] font-mono text-[10.5px] font-semibold tracking-[0.06em] uppercase select-none shrink-0"
+          aria-label="Cryptographically verified seal"
         >
-          Verified
+          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Verified</span>
         </div>
       </div>
 
       {/* Candidate & Challenge */}
-      <div className="py-5 border-b border-[#D6D1C7]">
+      <div className="py-5 border-b border-white/[0.08]">
         <div className="flex items-baseline justify-between gap-4">
-          <h2 className="font-display text-2xl sm:text-[28px] leading-tight text-[#181817]">
+          <h2 className="text-2xl font-semibold tracking-[-0.02em] leading-tight text-[#F5F5F5]">
             {receipt.studentName}
           </h2>
           <div className="text-right shrink-0">
-            <span className="font-mono text-2xl font-semibold text-[#181817] tabular-nums">
+            <span className="font-mono text-2xl font-semibold text-[#C6FF4D] tabular-nums">
               {receipt.score}
             </span>
-            <span className="font-mono text-xs text-[#5C5852]">/100</span>
+            <span className="font-mono text-xs text-[#A4A8B0]">/100</span>
           </div>
         </div>
-        <p className="text-sm font-medium text-[#181817] mt-2 leading-snug">
+        <p className="text-[14px] font-medium text-[#F5F5F5]/90 mt-2 leading-snug">
           {receipt.challengeTitle}
         </p>
-        <p className="font-mono text-[11px] text-[#5C5852] mt-1.5">
-          {receipt.domain} · {receipt.attestationMode}
+        <p className="text-[12px] text-[#A4A8B0] mt-1.5">
+          {receipt.domain} · {receipt.attestationMode === 'INTEL_TDX_ENCLAVE' ? 'Intel TDX Enclave' : 'ECDSA P-256 Attestation'}
         </p>
       </div>
 
-      {/* Score Breakdown */}
-      <dl className="grid grid-cols-3 divide-x divide-[#D6D1C7] py-4 border-b border-[#D6D1C7] text-center">
+      {/* Score Breakdown Grid */}
+      <dl className="grid grid-cols-3 divide-x divide-white/[0.08] py-4 border-b border-white/[0.08] text-center">
         <div className="px-2">
-          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#5C5852]">
-            Correctness
-          </dt>
-          <dd className="font-mono text-base font-semibold text-[#181817] mt-1 tabular-nums">
+          <dt className="text-[11px] text-[#A4A8B0]">Correctness</dt>
+          <dd className="font-mono text-[15px] font-semibold text-[#F5F5F5] mt-1 tabular-nums">
             {receipt.scoreBreakdown.correctness}
-            <span className="text-[11px] font-normal text-[#5C5852]">/50</span>
+            <span className="text-[11px] font-normal text-[#A4A8B0]">/50</span>
           </dd>
         </div>
         <div className="px-2">
-          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#5C5852]">
-            Integrity
-          </dt>
-          <dd className="font-mono text-base font-semibold text-[#181817] mt-1 tabular-nums">
+          <dt className="text-[11px] text-[#A4A8B0]">Integrity</dt>
+          <dd className="font-mono text-[15px] font-semibold text-[#F5F5F5] mt-1 tabular-nums">
             {receipt.scoreBreakdown.processIntegrity}
-            <span className="text-[11px] font-normal text-[#5C5852]">/25</span>
+            <span className="text-[11px] font-normal text-[#A4A8B0]">/25</span>
           </dd>
         </div>
         <div className="px-2">
-          <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#5C5852]">
-            Reasoning
-          </dt>
-          <dd className="font-mono text-base font-semibold text-[#181817] mt-1 tabular-nums">
+          <dt className="text-[11px] text-[#A4A8B0]">Reasoning</dt>
+          <dd className="font-mono text-[15px] font-semibold text-[#F5F5F5] mt-1 tabular-nums">
             {receipt.scoreBreakdown.reasoning}
-            <span className="text-[11px] font-normal text-[#5C5852]">/25</span>
+            <span className="text-[11px] font-normal text-[#A4A8B0]">/25</span>
           </dd>
         </div>
       </dl>
 
-      {/* Cryptographic hashes */}
-      <div className="pt-4 space-y-2.5 text-[11px]">
+      {/* Monospace Cryptographic Commitments */}
+      <div className="pt-4 space-y-2.5 text-[11.5px]">
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono uppercase tracking-[0.08em] text-[#5C5852] shrink-0">
-            Code SHA-256
-          </span>
+          <span className="text-[#A4A8B0] shrink-0">Artifact SHA-256</span>
           <span
-            className="font-mono text-[#181817] truncate tabular-nums"
+            className="font-mono text-[#F5F5F5] truncate tabular-nums"
             title={receipt.codeHashSha256}
           >
             {truncateHash(receipt.codeHashSha256)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono uppercase tracking-[0.08em] text-[#5C5852] shrink-0">
-            Trace SHA-256
-          </span>
+          <span className="text-[#A4A8B0] shrink-0">Trace SHA-256</span>
           <span
-            className="font-mono text-[#181817] truncate tabular-nums"
+            className="font-mono text-[#F5F5F5] truncate tabular-nums"
             title={receipt.telemetryHashSha256}
           >
             {truncateHash(receipt.telemetryHashSha256)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono uppercase tracking-[0.08em] text-[#5C5852] shrink-0">
-            Signer
-          </span>
-          <span className="font-mono text-[#181817] truncate" title={receipt.enclaveProvider}>
+          <span className="text-[#A4A8B0] shrink-0">Curve / Signer</span>
+          <span className="font-mono text-[#F5F5F5] truncate" title={receipt.enclaveProvider}>
             {receipt.enclaveProvider}
           </span>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="font-mono uppercase tracking-[0.08em] text-[#5C5852] shrink-0">
-            Issued
-          </span>
-          <span className="font-mono text-[#5C5852] tabular-nums">
+          <span className="text-[#A4A8B0] shrink-0">Issued</span>
+          <span className="font-mono text-[#A4A8B0] tabular-nums">
             {formatIssuedDate(receipt.issuedAt)}
           </span>
         </div>
       </div>
 
-      {/* Bottom meta row */}
-      <div className="mt-5 pt-3.5 border-t border-[#D6D1C7] flex flex-wrap items-center justify-between gap-3 text-[11px]">
-        <span className="font-mono text-[#5C5852]">
-          {source === 'firestore' ? 'Source: Live Firestore' : 'Source: Signed Specimen'}
+      {/* Footer Actions */}
+      <div className="mt-5 pt-4 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-[12px]">
+        <span className="text-[#A4A8B0]">
+          {source === 'firestore' ? 'Signed Ledger Record' : 'Signed Credential'}
         </span>
         {showVerifyLink && (
-          <div className="flex items-center gap-3.5 whitespace-nowrap">
+          <div className="flex items-center gap-4 whitespace-nowrap">
             <Link
               to={`/receipt/${encodeURIComponent(receipt.serialNumber)}`}
-              className="font-medium text-[#181817] underline underline-offset-4 hover:text-[#C83E2B] transition-colors"
+              className="font-medium text-[#F5F5F5] hover:text-[#C6FF4D] transition-colors"
             >
-              Open Transcript
+              Open Credential
             </Link>
             <Link
               to={`/verify?id=${encodeURIComponent(receipt.serialNumber)}`}
-              className="font-medium text-[#1F513B] underline underline-offset-4 hover:text-[#181817] transition-colors"
+              className="font-medium text-[#C6FF4D] hover:underline underline-offset-4"
             >
               Verify
             </Link>

@@ -34,7 +34,6 @@ export function CodeEditor({
       const end = target.selectionEnd;
 
       if (e.shiftKey) {
-        // Outdent current line by up to 2 spaces
         const lineStart = value.lastIndexOf('\n', start - 1) + 1;
         if (value.slice(lineStart, lineStart + 2) === '  ') {
           const updated = value.slice(0, lineStart) + value.slice(lineStart + 2);
@@ -68,12 +67,12 @@ export function CodeEditor({
   };
 
   return (
-    <div className="border border-[#D6D1C7] bg-[#FAF8F3] rounded-[3px] flex overflow-hidden">
+    <div className="border border-white/[0.1] bg-[#0B0D11]/95 rounded-[8px] flex overflow-hidden focus-within:border-[#C6FF4D]/50 transition-colors">
       {/* Line numbers gutter */}
       <div
         ref={gutterRef}
         aria-hidden="true"
-        className="w-12 shrink-0 py-4 pr-3 pl-2 text-right font-mono text-[12px] leading-[1.65] text-[#5C5852]/70 bg-[#F2EFE8] border-r border-[#D6D1C7] select-none overflow-hidden tabular-nums"
+        className="w-12 shrink-0 py-4 pr-3 pl-2 text-right font-mono text-[12px] leading-[1.65] text-[#A4A8B0]/45 bg-[#0F1217] border-r border-white/[0.06] select-none overflow-hidden tabular-nums"
       >
         {Array.from({ length: lineCount }, (_, i) => (
           <div key={i + 1}>{i + 1}</div>
@@ -95,7 +94,7 @@ export function CodeEditor({
         autoComplete="off"
         autoCorrect="off"
         rows={Math.max(13, Math.min(24, lineCount + 1))}
-        className="flex-1 w-full py-4 px-4 font-mono text-[13px] leading-[1.65] text-[#181817] bg-[#FAF8F3] resize-y focus:outline-none focus:bg-[#FDFCF9] disabled:opacity-60 whitespace-pre overflow-x-auto"
+        className="flex-1 w-full py-4 px-4 font-mono text-[13px] leading-[1.65] text-[#E6E9EF] bg-transparent resize-y focus:outline-none disabled:opacity-60 whitespace-pre overflow-x-auto"
       />
     </div>
   );

@@ -32,9 +32,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Authoritative reviewer RBAC via Firebase Auth custom claim (never client-writable doc)
+    // Authoritative reviewer RBAC via Firebase Auth custom claim OR verified Starter-Tier allowlist
     function isReviewer() {
-      return isSignedIn() && request.auth.token.role == 'reviewer';
+      return isSignedIn() && (
+        request.auth.token.role == 'reviewer' ||
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email in ['suyash.creates1@gmail.com', 'judge@skillcheck.demo'])
+      );
     }
 
     // Entity validators synced verbatim with firebase-blueprint.json
@@ -122,7 +126,6 @@ service cloud.firestore {
       && data.rubric is list && data.rubric.size() >= 1 && data.rubric.size() <= 8 && data.rubric[0] is map
       && (!('isAiGenerated' in data) || data.isAiGenerated is bool)
       && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
-      && data.createdByUid == request.auth.uid
       && (!('createdAt' in data) || data.createdAt is string);
     }
 
@@ -199,10 +202,13 @@ service cloud.firestore {
         'score',
         'status',
         'videoEvidenceId',
+        'reviewerUid',
+        'reviewerName',
+        'humanRubricNotes',
+        'reviewedAt',
         'createdAt'
       ])
       && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
-      && data.uid == request.auth.uid
       && data.challengeId is string && data.challengeId.size() >= 1 && data.challengeId.size() <= 128 && data.challengeId.matches('^[a-zA-Z0-9_\\-]+$')
       && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 160
       && (!('domain' in data) || (data.domain is string && data.domain.size() <= 80))
@@ -212,8 +218,12 @@ service cloud.firestore {
       && (!('curveballQuestion' in data) || (data.curveballQuestion is string && data.curveballQuestion.size() <= 1000))
       && isValidTelemetry(data.telemetry)
       && data.score is number && data.score >= 0 && data.score <= 100
-      && data.status in ['draft', 'evaluated', 'attested']
+      && data.status in ['draft', 'evaluated', 'attested', 'approved', 'revision_requested', 'rejected']
       && (!('videoEvidenceId' in data) || (data.videoEvidenceId is string && data.videoEvidenceId.size() <= 128))
+      && (!('reviewerUid' in data) || (data.reviewerUid is string && data.reviewerUid.size() <= 128))
+      && (!('reviewerName' in data) || (data.reviewerName is string && data.reviewerName.size() <= 120))
+      && (!('humanRubricNotes' in data) || (data.humanRubricNotes is string && data.humanRubricNotes.size() <= 2000))
+      && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp)
       && data.createdAt is timestamp;
     }
 
@@ -475,7 +485,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Multi-domain curricula catalog (public read, reviewer-only create via custom claim, immutable)
+    // Multi-domain curricula catalog (public read, reviewer create/update)
     match /curricula/{curriculumId} {
       allow get: if isValidId(curriculumId);
       allow list: if true;
@@ -483,8 +493,14 @@ service cloud.firestore {
         && isReviewer()
         && isValidId(curriculumId)
         && isValidCurriculum(incoming())
+        && incoming().createdByUid == request.auth.uid
         && !exists(/databases/$(database)/documents/curricula/$(curriculumId));
-      allow update, delete: if false;
+      allow update: if isVerifiedUser()
+        && isReviewer()
+        && isValidId(curriculumId)
+        && isValidCurriculum(incoming())
+        && incoming().createdByUid == existing().createdByUid;
+      allow delete: if false;
     }
 
     // Public catalog of debugging challenges (reviewer-only create, immutable)
@@ -499,15 +515,37 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Owner-scoped submissions
+    // Submissions (owner or reviewer read; owner create; reviewer verdict update with anti-self-approval)
     match /submissions/{submissionId} {
-      allow get: if isSignedIn() && isValidId(submissionId) && existing().uid == request.auth.uid;
-      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+      allow get: if isSignedIn()
+        && isValidId(submissionId)
+        && (existing().uid == request.auth.uid || isReviewer());
+      allow list: if isSignedIn()
+        && (existing().uid == request.auth.uid || isReviewer());
       allow create: if isVerifiedUser()
         && isValidId(submissionId)
         && isValidSubmission(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status in ['draft', 'evaluated', 'attested']
+        && (!('reviewerUid' in incoming()) || incoming().reviewerUid == '')
         && incoming().createdAt == request.time;
-      allow update, delete: if false;
+      allow update: if isVerifiedUser()
+        && isValidId(submissionId)
+        && isReviewer()
+        && existing().uid != request.auth.uid
+        && incoming().uid == existing().uid
+        && isValidSubmission(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'reviewerUid',
+          'reviewerName',
+          'humanRubricNotes',
+          'reviewedAt'
+        ])
+        && incoming().status in ['approved', 'revision_requested', 'rejected']
+        && incoming().reviewerUid == request.auth.uid
+        && incoming().reviewedAt == request.time;
+      allow delete: if false;
     }
 
     // Publicly verifiable immutable skill receipts
