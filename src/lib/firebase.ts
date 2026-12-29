@@ -1,11 +1,33 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreClient(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -34,6 +56,24 @@ export interface FirestoreErrorInfo {
       email?: string | null;
     }[];
   };
+}
+
+export function isOfflineFirestoreError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === 'unavailable') return true;
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    message.includes('the client is offline') ||
+    message.includes('could not reach cloud firestore backend') ||
+    message.includes('client is offline')
+  );
+}
+
+export function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === 'permission-denied') return true;
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return message.includes('missing or insufficient permissions') || message.includes('permission-denied');
 }
 
 export function handleFirestoreError(
@@ -67,12 +107,14 @@ export async function testConnection(): Promise<'connected' | 'offline' | 'error
     await getDocFromServer(doc(db, 'test', 'connection'));
     return 'connected';
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (isOfflineFirestoreError(error)) {
+      console.warn('Firestore backend unreachable; running with local fallback until connected.');
       return 'offline';
     }
-    // A permission-denied response still confirms the client reached Firestore.
-    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+    const code = (error as { code?: string } | null)?.code;
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    // A permission-denied or not-found response confirms the client reached Firestore.
+    if (code === 'not-found' || code === 'permission-denied' || msg.includes('permission') || msg.includes('not found')) {
       return 'connected';
     }
     return 'error';

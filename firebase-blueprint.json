@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated student or club lead account record.",
+      "description": "Authenticated student or reviewer account record.",
       "type": "object",
       "properties": {
         "uid": {
@@ -28,7 +28,11 @@
         },
         "role": {
           "type": "string",
-          "enum": ["student", "club_lead"]
+          "enum": ["student", "reviewer", "club_lead"]
+        },
+        "selectedDomain": {
+          "type": "string",
+          "enum": ["Technology", "Biology", "Commerce", "Arts"]
         },
         "division": {
           "type": "string",
@@ -45,9 +49,85 @@
       },
       "required": ["uid", "displayName", "email", "photoURL", "role", "division", "institution", "createdAt"]
     },
+    "Curriculum": {
+      "title": "Curriculum",
+      "description": "Multi-domain industry role blueprint with 3-step roadmap, task brief, and grading rubric.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "roleTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "domain": {
+          "type": "string",
+          "enum": ["Technology", "Biology", "Commerce", "Arts"]
+        },
+        "checkType": {
+          "type": "string",
+          "enum": ["code_and_video", "case_and_video"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["Foundational", "Intermediate", "Advanced"]
+        },
+        "estimatedMinutes": {
+          "type": "integer"
+        },
+        "industrySkills": {
+          "type": "array"
+        },
+        "roadmap": {
+          "type": "array"
+        },
+        "taskBrief": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "starterCode": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "testCases": {
+          "type": "array"
+        },
+        "caseTemplate": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "rubric": {
+          "type": "array"
+        },
+        "isAiGenerated": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": ["slug", "title", "roleTitle", "domain", "checkType", "difficulty", "estimatedMinutes", "industrySkills", "roadmap", "taskBrief", "rubric", "createdByUid"]
+    },
     "Challenge": {
       "title": "Challenge",
-      "description": "Hands-on 2-minute debugging challenge definition.",
+      "description": "Hands-on debugging challenge definition.",
       "type": "object",
       "properties": {
         "slug": {
@@ -86,6 +166,12 @@
         "testCases": {
           "type": "array",
           "description": "Bounded list of up to 10 unit test assertions."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         }
       },
       "required": ["slug", "title", "domain", "difficulty", "estimatedMinutes", "brokenDescription", "starterCode", "testCases"]
@@ -110,7 +196,15 @@
         "challengeTitle": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 140
+          "maxLength": 160
+        },
+        "domain": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "checkType": {
+          "type": "string",
+          "enum": ["code_and_video", "case_and_video"]
         },
         "finalCode": {
           "type": "string",
@@ -121,9 +215,12 @@
           "type": "string",
           "maxLength": 4000
         },
+        "curveballQuestion": {
+          "type": "string",
+          "maxLength": 1000
+        },
         "telemetry": {
-          "type": "object",
-          "description": "Contains editCount, pasteEvents, testRuns, elapsedSeconds, and bounded milestones array of checkpoint objects."
+          "type": "object"
         },
         "score": {
           "type": "number"
@@ -131,6 +228,10 @@
         "status": {
           "type": "string",
           "enum": ["draft", "evaluated", "attested"]
+        },
+        "videoEvidenceId": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
@@ -141,7 +242,7 @@
     },
     "SkillReceipt": {
       "title": "SkillReceipt",
-      "description": "Immutable hardware-attested credential receipt for public verification.",
+      "description": "Immutable cryptographically signed credential receipt for public verification.",
       "type": "object",
       "properties": {
         "serialNumber": {
@@ -177,6 +278,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "checkType": {
+          "type": "string",
+          "enum": ["code_and_video", "case_and_video"]
+        },
         "score": {
           "type": "number"
         },
@@ -210,6 +315,40 @@
           "maxLength": 64,
           "pattern": "^[a-f0-9]{64}$"
         },
+        "explanationText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "curveballQuestion": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "curveballHashSha256": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "rubricSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "videoHashSha256": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "videoEvidenceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "videoReviewedByApi": {
+          "type": "boolean"
+        },
+        "apiVideoSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "videoAlignmentScore": {
+          "type": "number"
+        },
         "attestationQuote": {
           "type": "string",
           "minLength": 1,
@@ -232,8 +371,7 @@
           "maxLength": 64
         },
         "processMilestones": {
-          "type": "array",
-          "description": "Bounded checkpoint summary array for Process Playback Scrubber."
+          "type": "array"
         },
         "pasteEvents": {
           "type": "integer"
@@ -256,6 +394,65 @@
         "publicKeyPem",
         "issuedAt"
       ]
+    },
+    "EvidenceVideo": {
+      "title": "EvidenceVideo",
+      "description": "Metadata for chunked student video walkthrough proof stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "byteLength": {
+          "type": "integer"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "videoHashSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "receiptId", "mimeType", "byteLength", "durationSec", "chunkCount", "videoHashSha256", "createdAt"]
+    },
+    "EvidenceVideoChunk": {
+      "title": "EvidenceVideoChunk",
+      "description": "Single base64 chunk (<= 350 KB) of an immutable video walkthrough.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 380000
+        },
+        "index": {
+          "type": "integer"
+        }
+      },
+      "required": ["data", "index"]
     },
     "CommunityOpportunity": {
       "title": "CommunityOpportunity",
@@ -282,6 +479,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "track": {
+          "type": "string",
+          "enum": ["Technology", "Biology", "Commerce", "Arts"]
+        },
         "minScore": {
           "type": "integer"
         },
@@ -299,19 +500,129 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1000
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         }
       },
       "required": ["title", "orgName", "type", "requiredDomain", "minScore", "estimatedStipendOrRoi", "locationType", "description"]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Student zero-leak credential application submitted for Human Review.",
+      "type": "object",
+      "properties": {
+        "applicantUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "applicantEmail": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "opportunityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "opportunityTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "receiptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "receiptScore": {
+          "type": "number"
+        },
+        "receiptAttestationMode": {
+          "type": "string",
+          "enum": ["INTEL_TDX_ENCLAVE", "LOCAL_CRYPTO_SANDBOX"]
+        },
+        "videoEvidenceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "explanationText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "applicantNote": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_human_review", "approved", "revision_requested", "rejected"]
+        },
+        "reviewerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "humanRubricNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "applicantUid",
+        "applicantName",
+        "applicantEmail",
+        "opportunityId",
+        "opportunityTitle",
+        "receiptId",
+        "receiptScore",
+        "receiptAttestationMode",
+        "videoEvidenceId",
+        "explanationText",
+        "applicantNote",
+        "status",
+        "reviewerUid",
+        "reviewerName",
+        "humanRubricNotes",
+        "createdAt",
+        "reviewedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profiles readable and writable only by the owning authenticated user."
+      "description": "Private user profiles readable and writable only by the owning authenticated user; role is locked."
+    },
+    "/curricula/{curriculumId}": {
+      "schema": { "$ref": "#/entities/Curriculum" },
+      "description": "Public multi-domain curricula catalog authored by verified reviewers."
     },
     "/challenges/{challengeId}": {
       "schema": { "$ref": "#/entities/Challenge" },
-      "description": "Public catalog of hands-on debugging challenges; seeded once."
+      "description": "Public catalog of debugging challenges created by verified reviewers."
     },
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/Submission" },
@@ -319,11 +630,23 @@
     },
     "/receipts/{receiptId}": {
       "schema": { "$ref": "#/entities/SkillReceipt" },
-      "description": "Publicly verifiable, immutable hardware-attested skill receipts."
+      "description": "Publicly verifiable, immutable cryptographically signed skill receipts."
+    },
+    "/evidenceVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/EvidenceVideo" },
+      "description": "Immutable video walkthrough metadata readable by authenticated owners and reviewers."
+    },
+    "/evidenceVideos/{videoId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/EvidenceVideoChunk" },
+      "description": "Base64 chunks (<= 350 KB) of student video walkthroughs."
     },
     "/communityOpportunities/{oppId}": {
       "schema": { "$ref": "#/entities/CommunityOpportunity" },
-      "description": "Public catalog of campus and community roles; seeded once."
+      "description": "Public catalog of campus and community roles created by authenticated users."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Applications linking zero-leak receipts and video proof for human review."
     }
   }
 }

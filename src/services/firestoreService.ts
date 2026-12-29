@@ -8,26 +8,39 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
+import { FLAGSHIP_CURRICULA, FLAGSHIP_OPPORTUNITIES } from '../data/flagshipCurricula';
 import {
-  DEMO_RECEIPT_ID,
-  SEED_CHALLENGES,
-  SEED_DEMO_RECEIPT,
-  SEED_OPPORTUNITIES,
-} from '../data/seedData';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+  db,
+  handleFirestoreError,
+  isOfflineFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import type {
+  ApplicationRecord,
+  ApplicationStatus,
   Challenge,
   CommunityOpportunity,
+  Curriculum,
+  SkillDomain,
   SkillReceipt,
   Submission,
   UserProfile,
 } from '../types/skillcheck';
 
-export interface CatalogResult<T> {
-  items: T[];
-  source: 'firestore' | 'preview';
+function buildFallbackProfile(user: User): UserProfile {
+  return {
+    uid: user.uid,
+    displayName: (user.displayName || 'Student').slice(0, 120),
+    email: (user.email || '').slice(0, 180),
+    photoURL: (user.photoURL || '').slice(0, 512),
+    role: 'student',
+    division: 'college_plus',
+    institution: 'Unlisted Campus',
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export async function upsertUserProfile(user: User): Promise<UserProfile> {
@@ -42,7 +55,14 @@ export async function upsertUserProfile(user: User): Promise<UserProfile> {
         email: (user.email || existing.email || '').slice(0, 180),
         photoURL: (user.photoURL || existing.photoURL || '').slice(0, 512),
       };
-      await setDoc(ref, updated, { merge: true });
+      if (
+        updated.displayName === existing.displayName &&
+        updated.email === existing.email &&
+        updated.photoURL === existing.photoURL
+      ) {
+        return existing;
+      }
+      await updateDoc(ref, updated);
       return { ...existing, ...updated };
     }
 
@@ -62,106 +82,230 @@ export async function upsertUserProfile(user: User): Promise<UserProfile> {
       createdAt: new Date().toISOString(),
     };
   } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      console.warn('Firestore offline during profile sync; using session profile temporarily.');
+      return buildFallbackProfile(user);
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function seedInitialDataIfEmpty(): Promise<boolean> {
+export async function updateUserDomain(uid: string, selectedDomain: SkillDomain): Promise<void> {
+  const path = `users/${uid}`;
   try {
-    const challengeCheck = await getDocs(query(collection(db, 'challenges'), limit(1)));
-    let didSeed = false;
-
-    if (challengeCheck.empty) {
-      for (const challenge of SEED_CHALLENGES) {
-        const { id, ...payload } = challenge;
-        await setDoc(doc(db, 'challenges', id), payload);
-      }
-      didSeed = true;
-    }
-
-    const receiptSnap = await getDoc(doc(db, 'receipts', DEMO_RECEIPT_ID));
-    if (!receiptSnap.exists()) {
-      const { id: _id, ...receiptPayload } = SEED_DEMO_RECEIPT;
-      await setDoc(doc(db, 'receipts', DEMO_RECEIPT_ID), receiptPayload);
-      didSeed = true;
-    }
-
-    const oppCheck = await getDocs(query(collection(db, 'communityOpportunities'), limit(1)));
-    if (oppCheck.empty) {
-      for (const opp of SEED_OPPORTUNITIES) {
-        const { id, ...payload } = opp;
-        await setDoc(doc(db, 'communityOpportunities', id), payload);
-      }
-      didSeed = true;
-    }
-
-    return didSeed;
+    await updateDoc(doc(db, 'users', uid), { selectedDomain });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'seed_initial_data');
+    if (isOfflineFirestoreError(error)) return;
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function fetchChallenges(): Promise<CatalogResult<Challenge>> {
+export async function fetchCurricula(): Promise<Curriculum[]> {
+  const path = 'curricula';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<Curriculum, 'id'>),
+    }));
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createCurriculum(
+  uid: string,
+  curriculum: Omit<Curriculum, 'createdByUid'>
+): Promise<string> {
+  const id = curriculum.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 100);
+  const path = `curricula/${id}`;
+  const payload: Record<string, unknown> = {
+    slug: curriculum.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 80) || id,
+    title: curriculum.title.trim().slice(0, 160),
+    roleTitle: curriculum.roleTitle.trim().slice(0, 120),
+    domain: curriculum.domain,
+    checkType: curriculum.checkType,
+    difficulty: curriculum.difficulty,
+    estimatedMinutes: Math.max(1, Math.min(60, Math.round(curriculum.estimatedMinutes))),
+    industrySkills: curriculum.industrySkills.slice(0, 12),
+    roadmap: curriculum.roadmap.slice(0, 3),
+    taskBrief: curriculum.taskBrief.trim().slice(0, 4000),
+    rubric: curriculum.rubric.slice(0, 8),
+    isAiGenerated: Boolean(curriculum.isAiGenerated),
+    createdByUid: uid,
+    createdAt: curriculum.createdAt || new Date().toISOString(),
+  };
+  if (curriculum.starterCode) payload.starterCode = curriculum.starterCode.slice(0, 12000);
+  if (curriculum.testCases?.length) payload.testCases = curriculum.testCases.slice(0, 10);
+  if (curriculum.caseTemplate) payload.caseTemplate = curriculum.caseTemplate.slice(0, 4000);
+
+  try {
+    await setDoc(doc(db, 'curricula', id), payload);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchChallenges(): Promise<Challenge[]> {
   const path = 'challenges';
   try {
-    const snap = await getDocs(query(collection(db, path), limit(25)));
-    if (snap.empty) {
-      return { items: SEED_CHALLENGES, source: 'preview' };
-    }
-    const items: Challenge[] = snap.docs.map((d) => ({
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    return snap.docs.map((d) => ({
       id: d.id,
       ...(d.data() as Omit<Challenge, 'id'>),
     }));
-    return { items, source: 'firestore' };
   } catch (error) {
-    console.warn('Falling back to preview challenges:', error);
-    return { items: SEED_CHALLENGES, source: 'preview' };
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
-export async function fetchOpportunities(): Promise<CatalogResult<CommunityOpportunity>> {
+export async function createChallenge(
+  uid: string,
+  input: Omit<Challenge, 'id' | 'createdByUid'>
+): Promise<string> {
+  const slugBase = input.slug
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  const id = `challenge-${slugBase || 'custom'}-${Date.now().toString(36).slice(-4)}`;
+  const path = `challenges/${id}`;
+  try {
+    await setDoc(doc(db, 'challenges', id), {
+      slug: (slugBase || id).slice(0, 80),
+      title: input.title.trim().slice(0, 140),
+      domain: input.domain.trim().slice(0, 80),
+      difficulty: input.difficulty,
+      estimatedMinutes: Math.max(1, Math.min(60, Math.round(input.estimatedMinutes))),
+      brokenDescription: input.brokenDescription.trim().slice(0, 1500),
+      starterCode: input.starterCode.slice(0, 12000),
+      testCases: input.testCases.slice(0, 10),
+      createdByUid: uid,
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchOpportunities(): Promise<CommunityOpportunity[]> {
   const path = 'communityOpportunities';
   try {
-    const snap = await getDocs(query(collection(db, path), limit(25)));
-    if (snap.empty) {
-      return { items: SEED_OPPORTUNITIES, source: 'preview' };
-    }
-    const items: CommunityOpportunity[] = snap.docs.map((d) => ({
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    return snap.docs.map((d) => ({
       id: d.id,
       ...(d.data() as Omit<CommunityOpportunity, 'id'>),
     }));
-    return { items, source: 'firestore' };
   } catch (error) {
-    console.warn('Falling back to preview opportunities:', error);
-    return { items: SEED_OPPORTUNITIES, source: 'preview' };
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
-export async function fetchReceiptById(
-  receiptId: string
-): Promise<{ receipt: SkillReceipt | null; source: 'firestore' | 'preview' | 'not_found' }> {
+export async function createOpportunity(
+  uid: string,
+  input: Omit<CommunityOpportunity, 'id' | 'createdByUid'>
+): Promise<string> {
+  const id = `opp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const path = `communityOpportunities/${id}`;
+  const payload: Record<string, unknown> = {
+    title: input.title.trim().slice(0, 140),
+    orgName: input.orgName.trim().slice(0, 120),
+    type: input.type.trim().slice(0, 60),
+    requiredDomain: input.requiredDomain.trim().slice(0, 80),
+    minScore: Math.max(0, Math.min(100, Math.round(input.minScore))),
+    estimatedStipendOrRoi: input.estimatedStipendOrRoi.trim().slice(0, 80),
+    locationType: input.locationType.trim().slice(0, 60),
+    description: input.description.trim().slice(0, 1000),
+    createdByUid: uid,
+  };
+  if (input.track) payload.track = input.track;
+  try {
+    await setDoc(doc(db, 'communityOpportunities', id), payload);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function initializeFlagshipCatalog(uid: string): Promise<{
+  curriculaCreated: number;
+  opportunitiesCreated: number;
+}> {
+  let curriculaCreated = 0;
+  let opportunitiesCreated = 0;
+
+  for (const cur of FLAGSHIP_CURRICULA) {
+    const ref = doc(db, 'curricula', cur.id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await createCurriculum(uid, cur);
+      curriculaCreated += 1;
+    }
+  }
+
+  for (const opp of FLAGSHIP_OPPORTUNITIES) {
+    const { id, ...rest } = opp;
+    const ref = doc(db, 'communityOpportunities', id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      try {
+        await setDoc(ref, { ...rest, createdByUid: uid });
+        opportunitiesCreated += 1;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `communityOpportunities/${id}`);
+      }
+    }
+  }
+
+  return { curriculaCreated, opportunitiesCreated };
+}
+
+export async function fetchReceiptById(receiptId: string): Promise<SkillReceipt | null> {
   const cleanId = receiptId.trim();
   if (!cleanId || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) {
-    return { receipt: null, source: 'not_found' };
+    return null;
   }
   const path = `receipts/${cleanId}`;
   try {
     const snap = await getDoc(doc(db, 'receipts', cleanId));
-    if (snap.exists()) {
-      return {
-        receipt: { id: snap.id, ...(snap.data() as Omit<SkillReceipt, 'id'>) },
-        source: 'firestore',
-      };
-    }
-    if (cleanId === DEMO_RECEIPT_ID) {
-      return { receipt: SEED_DEMO_RECEIPT, source: 'preview' };
-    }
-    return { receipt: null, source: 'not_found' };
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...(snap.data() as Omit<SkillReceipt, 'id'>) };
   } catch (error) {
-    if (cleanId === DEMO_RECEIPT_ID) {
-      return { receipt: SEED_DEMO_RECEIPT, source: 'preview' };
-    }
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchRecentReceipts(maxCount = 10): Promise<SkillReceipt[]> {
+  const path = 'receipts';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(maxCount)));
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<SkillReceipt, 'id'>),
+    }));
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchUserReceipts(uid: string): Promise<SkillReceipt[]> {
+  const path = 'receipts';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('uid', '==', uid), limit(50))
+    );
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<SkillReceipt, 'id'>),
+    }));
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
@@ -171,50 +315,125 @@ export async function createSubmission(
   const submissionId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const path = `submissions/${submissionId}`;
   try {
-    await setDoc(doc(db, 'submissions', submissionId), {
+    const payload: Record<string, unknown> = {
       ...submission,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (!payload.videoEvidenceId) delete payload.videoEvidenceId;
+    if (!payload.curveballQuestion) delete payload.curveballQuestion;
+    if (!payload.domain) delete payload.domain;
+    if (!payload.checkType) delete payload.checkType;
+    await setDoc(doc(db, 'submissions', submissionId), payload);
     return submissionId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
-export async function fetchUserSubmissions(uid: string): Promise<Submission[]> {
-  const path = 'submissions';
-  try {
-    const q = query(collection(db, path), where('uid', '==', uid), limit(50));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<Submission, 'id'>),
-    }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function fetchDemoReceiptFromServer(): Promise<SkillReceipt | null> {
-  try {
-    const res = await fetch('/api/tee/demo-receipt');
-    if (!res.ok) return null;
-    const data = (await res.json()) as { receipt?: SkillReceipt };
-    return data.receipt || null;
-  } catch {
-    return null;
-  }
-}
-
 export async function createReceipt(receipt: Omit<SkillReceipt, 'id'>): Promise<string> {
   const receiptId = receipt.serialNumber;
   const path = `receipts/${receiptId}`;
-  const cleanReceipt = { ...receipt } as Record<string, unknown>;
+  const cleanReceipt: Record<string, unknown> = { ...receipt };
   delete cleanReceipt.id;
+  if (!cleanReceipt.curveballQuestion) delete cleanReceipt.curveballQuestion;
+  if (!cleanReceipt.curveballHashSha256) delete cleanReceipt.curveballHashSha256;
+  if (!cleanReceipt.rubricSummary) delete cleanReceipt.rubricSummary;
   try {
     await setDoc(doc(db, 'receipts', receiptId), cleanReceipt);
     return receiptId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createApplication(params: {
+  applicantUid: string;
+  applicantName: string;
+  applicantEmail: string;
+  opportunityId: string;
+  opportunityTitle: string;
+  receiptId: string;
+  receiptScore: number;
+  receiptAttestationMode: 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
+  videoEvidenceId: string;
+  explanationText: string;
+  applicantNote: string;
+}): Promise<string> {
+  const id = `app-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const path = `applications/${id}`;
+  try {
+    await setDoc(doc(db, 'applications', id), {
+      applicantUid: params.applicantUid,
+      applicantName: params.applicantName.slice(0, 120),
+      applicantEmail: params.applicantEmail.slice(0, 180),
+      opportunityId: params.opportunityId,
+      opportunityTitle: params.opportunityTitle.slice(0, 140),
+      receiptId: params.receiptId.slice(0, 64),
+      receiptScore: Math.max(0, Math.min(100, Number(params.receiptScore))),
+      receiptAttestationMode: params.receiptAttestationMode,
+      videoEvidenceId: params.videoEvidenceId.slice(0, 128),
+      explanationText: params.explanationText.slice(0, 4000),
+      applicantNote: params.applicantNote.slice(0, 1500),
+      status: 'pending_human_review',
+      reviewerUid: '',
+      reviewerName: '',
+      humanRubricNotes: '',
+      createdAt: serverTimestamp(),
+      reviewedAt: null,
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchMyApplications(uid: string): Promise<ApplicationRecord[]> {
+  const path = 'applications';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('applicantUid', '==', uid), limit(50))
+    );
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<ApplicationRecord, 'id'>),
+    }));
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllApplicationsForReviewer(): Promise<ApplicationRecord[]> {
+  const path = 'applications';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<ApplicationRecord, 'id'>),
+    }));
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function submitHumanReviewVerdict(params: {
+  applicationId: string;
+  status: Exclude<ApplicationStatus, 'pending_human_review'>;
+  reviewerUid: string;
+  reviewerName: string;
+  humanRubricNotes: string;
+}): Promise<void> {
+  const path = `applications/${params.applicationId}`;
+  try {
+    await updateDoc(doc(db, 'applications', params.applicationId), {
+      status: params.status,
+      reviewerUid: params.reviewerUid,
+      reviewerName: params.reviewerName.slice(0, 120),
+      humanRubricNotes: params.humanRubricNotes.trim().slice(0, 2000),
+      reviewedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

@@ -8,159 +8,158 @@ import {
   type ReactNode,
 } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { DEMO_RECEIPT_ID, SEED_DEMO_RECEIPT } from '../data/seedData';
-import { auth, db, googleProvider, testConnection } from '../lib/firebase';
+import { FLAGSHIP_CURRICULA, FLAGSHIP_OPPORTUNITIES } from '../data/flagshipCurricula';
+import { auth, googleProvider, testConnection } from '../lib/firebase';
 import {
   fetchChallenges,
-  fetchDemoReceiptFromServer,
+  fetchCurricula,
   fetchOpportunities,
-  fetchReceiptById,
-  seedInitialDataIfEmpty,
+  fetchRecentReceipts,
+  fetchUserReceipts,
+  updateUserDomain,
   upsertUserProfile,
 } from '../services/firestoreService';
 import type {
   Challenge,
   CommunityOpportunity,
-  JudgePreviewProfile,
-  LocalSubmissionRecord,
+  Curriculum,
+  SkillDomain,
   SkillReceipt,
   UserProfile,
 } from '../types/skillcheck';
 
-const JUDGE_STORAGE_KEY = 'skillcheck_judge_preview_v1';
-const LOCAL_SUBMISSIONS_KEY = 'skillcheck_local_submissions_v1';
-const LOCAL_RECEIPTS_KEY = 'skillcheck_local_receipts_v1';
-
-const DEFAULT_JUDGE_PROFILE: JudgePreviewProfile = {
-  uid: 'judge-preview-aarav',
-  displayName: 'Aarav Sharma',
-  subtitle: 'Aarav Sharma · CS Junior · Judge Preview',
-  institution: 'State University · Honors CS',
-  role: 'student',
-  division: 'college_plus',
-  isJudgePreview: true,
-};
-
-function loadStoredLocalSubmissions(): LocalSubmissionRecord[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_SUBMISSIONS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as LocalSubmissionRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadStoredLocalReceipts(): SkillReceipt[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_RECEIPTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SkillReceipt[]) : [];
-  } catch {
-    return [];
-  }
+interface ReviewerClaimResult {
+  verified: boolean;
+  customClaimsApplied: boolean;
+  claimsNote: string;
 }
 
 interface SessionContextValue {
   authReady: boolean;
   user: User | null;
   profile: UserProfile | null;
-  judgeMode: boolean;
-  judgeProfile: JudgePreviewProfile | null;
+  selectedDomain: SkillDomain;
+  hasChosenDomain: boolean;
+  domainOnboardingNeeded: boolean;
+  domainUpdating: boolean;
+  tokenClaimRole: 'student' | 'reviewer';
+  reviewerPass: string | null;
+  reviewerClaimsNote: string | null;
+  isReviewerVerified: boolean;
   authError: string | null;
   firebaseStatus: 'checking' | 'connected' | 'offline' | 'error';
+  curricula: Curriculum[];
+  filteredCurricula: Curriculum[];
   challenges: Challenge[];
-  challengesSource: 'firestore' | 'preview';
   opportunities: CommunityOpportunity[];
-  opportunitiesSource: 'firestore' | 'preview';
-  demoReceipt: SkillReceipt;
-  demoReceiptSource: 'firestore' | 'preview';
+  filteredOpportunities: CommunityOpportunity[];
+  recentReceipts: SkillReceipt[];
+  userReceipts: SkillReceipt[];
   receiptChallengeTitles: string[];
-  localSubmissions: LocalSubmissionRecord[];
-  localReceipts: SkillReceipt[];
   catalogLoading: boolean;
-  seeding: boolean;
+  catalogError: string | null;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
-  activateJudgeMode: () => void;
-  exitJudgeMode: () => void;
-  addLocalSubmission: (record: LocalSubmissionRecord) => void;
-  addLocalReceipt: (receipt: SkillReceipt) => void;
-  findLocalReceipt: (serialNumber: string) => SkillReceipt | null;
+  selectDomain: (domain: SkillDomain) => Promise<void>;
+  claimReviewerAccess: (inviteCode: string) => Promise<ReviewerClaimResult>;
+  clearReviewerPass: () => void;
   refreshCatalogs: () => Promise<void>;
+  refreshUserReceipts: (uid?: string) => Promise<void>;
+  addSessionCurriculum: (curriculum: Curriculum) => void;
+  addCreatedReceipt: (receipt: SkillReceipt) => void;
   clearAuthError: () => void;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
+function normalizeDomain(raw?: string | null): SkillDomain | null {
+  if (raw === 'Technology' || raw === 'Biology' || raw === 'Commerce' || raw === 'Arts') {
+    return raw;
+  }
+  return null;
+}
+
+function inferTrackFromDomain(domain: string): SkillDomain | null {
+  const lower = domain.toLowerCase();
+  if (lower === 'technology' || lower.includes('frontend') || lower.includes('algorithm') || lower.includes('security') || lower.includes('ai') || lower.includes('ml')) {
+    return 'Technology';
+  }
+  if (lower === 'biology' || lower.includes('bio') || lower.includes('genom')) {
+    return 'Biology';
+  }
+  if (lower === 'commerce' || lower.includes('business') || lower.includes('hr') || lower.includes('strategy') || lower.includes('gtm')) {
+    return 'Commerce';
+  }
+  if (lower === 'arts' || lower.includes('ux') || lower.includes('design') || lower.includes('product')) {
+    return 'Arts';
+  }
+  return null;
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [judgeMode, setJudgeMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(JUDGE_STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [localSubmissions, setLocalSubmissions] = useState<LocalSubmissionRecord[]>(
-    loadStoredLocalSubmissions
-  );
-  const [localReceipts, setLocalReceipts] = useState<SkillReceipt[]>(loadStoredLocalReceipts);
-  const [receiptChallengeTitles, setReceiptChallengeTitles] = useState<string[]>([]);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [guestDomain, setGuestDomain] = useState<SkillDomain>('Technology');
+  const [domainUpdating, setDomainUpdating] = useState(false);
+
+  // Authoritative custom claim from Firebase Auth ID token + in-memory server-verified reviewer pass
+  const [tokenClaimRole, setTokenClaimRole] = useState<'student' | 'reviewer'>('student');
+  const [reviewerPass, setReviewerPass] = useState<string | null>(null);
+  const [reviewerClaimsNote, setReviewerClaimsNote] = useState<string | null>(null);
+
   const [authError, setAuthError] = useState<string | null>(null);
   const [firebaseStatus, setFirebaseStatus] = useState<
     'checking' | 'connected' | 'offline' | 'error'
   >('checking');
 
+  const [firestoreCurricula, setFirestoreCurricula] = useState<Curriculum[]>([]);
+  const [sessionCurricula, setSessionCurricula] = useState<Curriculum[]>([]);
   const [challenges, setChallenges] = useState<Challenge[]>([]);
-  const [challengesSource, setChallengesSource] = useState<'firestore' | 'preview'>('preview');
   const [opportunities, setOpportunities] = useState<CommunityOpportunity[]>([]);
-  const [opportunitiesSource, setOpportunitiesSource] = useState<'firestore' | 'preview'>(
-    'preview'
-  );
-  const [demoReceipt, setDemoReceipt] = useState<SkillReceipt>(SEED_DEMO_RECEIPT);
-  const [demoReceiptSource, setDemoReceiptSource] = useState<'firestore' | 'preview'>('preview');
+  const [recentReceipts, setRecentReceipts] = useState<SkillReceipt[]>([]);
+  const [userReceipts, setUserReceipts] = useState<SkillReceipt[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [seeding, setSeeding] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const refreshUserReceipts = useCallback(async (uid: string) => {
-    try {
-      const q = query(collection(db, 'receipts'), where('uid', '==', uid), limit(25));
-      const snap = await getDocs(q);
-      const titles = snap.docs
-        .map((d) => (d.data() as Partial<SkillReceipt>).challengeTitle || '')
-        .filter(Boolean);
-      setReceiptChallengeTitles(titles);
-    } catch {
-      setReceiptChallengeTitles([]);
-    }
-  }, []);
+  const refreshUserReceipts = useCallback(
+    async (explicitUid?: string) => {
+      const targetUid = explicitUid || user?.uid;
+      if (!targetUid) {
+        setUserReceipts([]);
+        return;
+      }
+      try {
+        const docs = await fetchUserReceipts(targetUid);
+        setUserReceipts(docs);
+      } catch (err) {
+        console.error('Could not load user receipts:', err);
+        setUserReceipts([]);
+      }
+    },
+    [user?.uid]
+  );
 
   const refreshCatalogs = useCallback(async () => {
     setCatalogLoading(true);
+    setCatalogError(null);
     try {
-      const [challengeRes, oppRes, signedDemo, firestoreDemo] = await Promise.all([
+      const [curriculaList, challengeList, oppList, publicReceipts] = await Promise.all([
+        fetchCurricula(),
         fetchChallenges(),
         fetchOpportunities(),
-        fetchDemoReceiptFromServer(),
-        fetchReceiptById(DEMO_RECEIPT_ID),
+        fetchRecentReceipts(10),
       ]);
-      setChallenges(challengeRes.items);
-      setChallengesSource(challengeRes.source);
-      setOpportunities(oppRes.items);
-      setOpportunitiesSource(oppRes.source);
-      if (signedDemo) {
-        setDemoReceipt(signedDemo);
-        setDemoReceiptSource(firestoreDemo.source === 'firestore' ? 'firestore' : 'preview');
-      } else if (firestoreDemo.receipt) {
-        setDemoReceipt(firestoreDemo.receipt);
-        setDemoReceiptSource(firestoreDemo.source === 'firestore' ? 'firestore' : 'preview');
-      }
+      setFirestoreCurricula(curriculaList);
+      setChallenges(challengeList);
+      setOpportunities(oppList);
+      setRecentReceipts(publicReceipts);
+      setFirebaseStatus('connected');
+    } catch (err) {
+      setCatalogError(
+        err instanceof Error ? err.message : 'Unable to load catalog records from Cloud Firestore.'
+      );
     } finally {
       setCatalogLoading(false);
     }
@@ -185,48 +184,45 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       if (!currentUser) {
         setProfile(null);
-        setReceiptChallengeTitles([]);
+        setProfileLoaded(false);
+        setUserReceipts([]);
+        setTokenClaimRole('student');
+        setReviewerPass(null);
+        setReviewerClaimsNote(null);
         return;
       }
 
       setAuthError(null);
+      setProfileLoaded(false);
       try {
-        const syncedProfile = await upsertUserProfile(currentUser);
+        const [syncedProfile, tokenResult] = await Promise.all([
+          upsertUserProfile(currentUser),
+          currentUser.getIdTokenResult(),
+        ]);
         setProfile(syncedProfile);
+        setTokenClaimRole(tokenResult.claims.role === 'reviewer' ? 'reviewer' : 'student');
       } catch (err) {
         console.error('Could not sync user profile:', err);
+        setAuthError(
+          err instanceof Error ? err.message : 'Unable to sync profile with Cloud Firestore.'
+        );
+      } finally {
+        setProfileLoaded(true);
       }
 
-      // Idempotent initial seed once an authenticated user connects
-      try {
-        setSeeding(true);
-        await seedInitialDataIfEmpty();
-      } catch (err) {
-        console.error('Seeding check skipped:', err);
-      } finally {
-        setSeeding(false);
-        await Promise.all([refreshCatalogs(), refreshUserReceipts(currentUser.uid)]);
-      }
+      await refreshUserReceipts(currentUser.uid);
     });
 
     return unsubscribe;
-  }, [refreshCatalogs, refreshUserReceipts]);
+  }, [refreshUserReceipts]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
-      setJudgeMode(false);
-      try {
-        localStorage.removeItem(JUDGE_STORAGE_KEY);
-      } catch {
-        // Ignore storage errors
-      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user') {
-        return;
-      }
+      if (code === 'auth/popup-closed-by-user') return;
       setAuthError(
         err instanceof Error
           ? err.message
@@ -238,68 +234,143 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOutUser = useCallback(async () => {
     setAuthError(null);
     try {
+      setReviewerPass(null);
+      setReviewerClaimsNote(null);
+      setTokenClaimRole('student');
       await signOut(auth);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to sign out cleanly.');
     }
   }, []);
 
-  const activateJudgeMode = useCallback(() => {
-    setJudgeMode(true);
-    setAuthError(null);
-    try {
-      localStorage.setItem(JUDGE_STORAGE_KEY, 'true');
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
-  const exitJudgeMode = useCallback(() => {
-    setJudgeMode(false);
-    try {
-      localStorage.removeItem(JUDGE_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
-  const addLocalSubmission = useCallback((record: LocalSubmissionRecord) => {
-    setLocalSubmissions((prev) => {
-      const next = [record, ...prev.filter((r) => r.id !== record.id)].slice(0, 20);
+  const selectDomain = useCallback(
+    async (domain: SkillDomain) => {
+      setGuestDomain(domain);
+      if (!user) return;
+      setDomainUpdating(true);
+      setAuthError(null);
       try {
-        localStorage.setItem(LOCAL_SUBMISSIONS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
+        await updateUserDomain(user.uid, domain);
+        setProfile((prev) => (prev ? { ...prev, selectedDomain: domain } : prev));
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Could not save selected domain to Cloud Firestore.'
+        );
+      } finally {
+        setDomainUpdating(false);
       }
-      return next;
-    });
+    },
+    [user]
+  );
+
+  const claimReviewerAccess = useCallback(
+    async (inviteCode: string): Promise<ReviewerClaimResult> => {
+      if (!user) {
+        throw new Error('Sign in with Google before entering a recruiter or judge invite code.');
+      }
+      const idToken = await user.getIdToken();
+      const response = await fetch('/api/auth/claim-reviewer', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ inviteCode }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        verified?: boolean;
+        reviewerPass?: string;
+        customClaimsApplied?: boolean;
+        claimsNote?: string;
+      } | null;
+
+      if (!response.ok || !body?.verified || !body.reviewerPass) {
+        throw new Error(body?.error || `Invite verification failed (HTTP ${response.status}).`);
+      }
+
+      // Refresh ID token immediately in case custom claims are active on the account
+      const refreshed = await user.getIdTokenResult(true);
+      const claimActive = refreshed.claims.role === 'reviewer' || Boolean(body.customClaimsApplied);
+      if (claimActive) {
+        setTokenClaimRole('reviewer');
+      }
+
+      setReviewerPass(body.reviewerPass);
+      setReviewerClaimsNote(body.claimsNote || null);
+
+      return {
+        verified: true,
+        customClaimsApplied: claimActive,
+        claimsNote: body.claimsNote || '',
+      };
+    },
+    [user]
+  );
+
+  const clearReviewerPass = useCallback(() => {
+    setReviewerPass(null);
+    setReviewerClaimsNote(null);
   }, []);
 
-  const addLocalReceipt = useCallback((receipt: SkillReceipt) => {
-    setLocalReceipts((prev) => {
-      const next = [
-        receipt,
-        ...prev.filter((r) => r.serialNumber !== receipt.serialNumber),
-      ].slice(0, 25);
-      try {
-        localStorage.setItem(LOCAL_RECEIPTS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-    setReceiptChallengeTitles((prev) =>
-      prev.includes(receipt.challengeTitle) ? prev : [...prev, receipt.challengeTitle]
+  const addSessionCurriculum = useCallback((curriculum: Curriculum) => {
+    setSessionCurricula((prev) =>
+      prev.some((c) => c.id === curriculum.id) ? prev : [curriculum, ...prev]
     );
   }, []);
 
-  const findLocalReceipt = useCallback(
-    (serialNumber: string): SkillReceipt | null => {
-      const clean = serialNumber.trim();
-      return localReceipts.find((r) => r.serialNumber === clean) || null;
-    },
-    [localReceipts]
+  const addCreatedReceipt = useCallback((receipt: SkillReceipt) => {
+    setUserReceipts((prev) =>
+      prev.some((r) => r.serialNumber === receipt.serialNumber) ? prev : [receipt, ...prev]
+    );
+    setRecentReceipts((prev) =>
+      prev.some((r) => r.serialNumber === receipt.serialNumber)
+        ? prev
+        : [receipt, ...prev].slice(0, 10)
+    );
+  }, []);
+
+  // Merge Firestore curricula + flagship blueprints + session-generated roles without duplicating IDs
+  const curricula = useMemo<Curriculum[]>(() => {
+    const byId = new Map<string, Curriculum>();
+    for (const c of FLAGSHIP_CURRICULA) byId.set(c.id, c);
+    for (const c of firestoreCurricula) byId.set(c.id, c);
+    for (const c of sessionCurricula) byId.set(c.id, c);
+    return Array.from(byId.values());
+  }, [firestoreCurricula, sessionCurricula]);
+
+  const effectiveOpportunities = useMemo<CommunityOpportunity[]>(() => {
+    const byId = new Map<string, CommunityOpportunity>();
+    for (const o of FLAGSHIP_OPPORTUNITIES) byId.set(o.id, o);
+    for (const o of opportunities) byId.set(o.id, o);
+    return Array.from(byId.values());
+  }, [opportunities]);
+
+  const profileDomain = normalizeDomain(profile?.selectedDomain);
+  const selectedDomain: SkillDomain = profileDomain || guestDomain;
+  const hasChosenDomain = Boolean(profileDomain);
+  const domainOnboardingNeeded = Boolean(user && profileLoaded && profile && !profileDomain);
+
+  const filteredCurricula = useMemo(
+    () => curricula.filter((c) => c.domain === selectedDomain),
+    [curricula, selectedDomain]
   );
+
+  const filteredOpportunities = useMemo(
+    () =>
+      effectiveOpportunities.filter((opp) => {
+        const oppTrack = opp.track || inferTrackFromDomain(opp.requiredDomain);
+        return oppTrack === selectedDomain;
+      }),
+    [effectiveOpportunities, selectedDomain]
+  );
+
+  const isReviewerVerified = tokenClaimRole === 'reviewer' || Boolean(reviewerPass);
+
+  const receiptChallengeTitles = useMemo<string[]>(() => {
+    return Array.from(new Set(userReceipts.map((r) => r.challengeTitle)));
+  }, [userReceipts]);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
@@ -308,57 +379,70 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       authReady,
       user,
       profile,
-      judgeMode,
-      judgeProfile: judgeMode && !user ? DEFAULT_JUDGE_PROFILE : null,
+      selectedDomain,
+      hasChosenDomain,
+      domainOnboardingNeeded,
+      domainUpdating,
+      tokenClaimRole,
+      reviewerPass,
+      reviewerClaimsNote,
+      isReviewerVerified,
       authError,
       firebaseStatus,
+      curricula,
+      filteredCurricula,
       challenges,
-      challengesSource,
-      opportunities,
-      opportunitiesSource,
-      demoReceipt,
-      demoReceiptSource,
+      opportunities: effectiveOpportunities,
+      filteredOpportunities,
+      recentReceipts,
+      userReceipts,
       receiptChallengeTitles,
-      localSubmissions,
-      localReceipts,
       catalogLoading,
-      seeding,
+      catalogError,
       signInWithGoogle,
       signOutUser,
-      activateJudgeMode,
-      exitJudgeMode,
-      addLocalSubmission,
-      addLocalReceipt,
-      findLocalReceipt,
+      selectDomain,
+      claimReviewerAccess,
+      clearReviewerPass,
       refreshCatalogs,
+      refreshUserReceipts,
+      addSessionCurriculum,
+      addCreatedReceipt,
       clearAuthError,
     }),
     [
       authReady,
       user,
       profile,
-      judgeMode,
+      selectedDomain,
+      hasChosenDomain,
+      domainOnboardingNeeded,
+      domainUpdating,
+      tokenClaimRole,
+      reviewerPass,
+      reviewerClaimsNote,
+      isReviewerVerified,
       authError,
       firebaseStatus,
+      curricula,
+      filteredCurricula,
       challenges,
-      challengesSource,
-      opportunities,
-      opportunitiesSource,
-      demoReceipt,
-      demoReceiptSource,
+      effectiveOpportunities,
+      filteredOpportunities,
+      recentReceipts,
+      userReceipts,
       receiptChallengeTitles,
-      localSubmissions,
-      localReceipts,
       catalogLoading,
-      seeding,
+      catalogError,
       signInWithGoogle,
       signOutUser,
-      activateJudgeMode,
-      exitJudgeMode,
-      addLocalSubmission,
-      addLocalReceipt,
-      findLocalReceipt,
+      selectDomain,
+      claimReviewerAccess,
+      clearReviewerPass,
       refreshCatalogs,
+      refreshUserReceipts,
+      addSessionCurriculum,
+      addCreatedReceipt,
       clearAuthError,
     ]
   );

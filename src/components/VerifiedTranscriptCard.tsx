@@ -143,17 +143,25 @@ export function VerifiedTranscriptCard({
       </div>
 
       {/* Bottom meta row */}
-      <div className="mt-5 pt-3.5 border-t border-[#D6D1C7] flex items-center justify-between gap-3 text-[11px]">
+      <div className="mt-5 pt-3.5 border-t border-[#D6D1C7] flex flex-wrap items-center justify-between gap-3 text-[11px]">
         <span className="font-mono text-[#5C5852]">
           {source === 'firestore' ? 'Source: Live Firestore' : 'Source: Signed Specimen'}
         </span>
         {showVerifyLink && (
-          <Link
-            to={`/receipt/${encodeURIComponent(receipt.serialNumber)}`}
-            className="font-medium text-[#1F513B] underline underline-offset-4 hover:text-[#181817] transition-colors whitespace-nowrap"
-          >
-            Open Transcript
-          </Link>
+          <div className="flex items-center gap-3.5 whitespace-nowrap">
+            <Link
+              to={`/receipt/${encodeURIComponent(receipt.serialNumber)}`}
+              className="font-medium text-[#181817] underline underline-offset-4 hover:text-[#C83E2B] transition-colors"
+            >
+              Open Transcript
+            </Link>
+            <Link
+              to={`/verify?id=${encodeURIComponent(receipt.serialNumber)}`}
+              className="font-medium text-[#1F513B] underline underline-offset-4 hover:text-[#181817] transition-colors"
+            >
+              Verify
+            </Link>
+          </div>
         )}
       </div>
     </article>

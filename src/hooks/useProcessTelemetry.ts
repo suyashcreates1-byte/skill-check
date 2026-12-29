@@ -102,72 +102,38 @@ export function useProcessTelemetry() {
       ensureStarted();
       lastTestCountsRef.current = { passed, total };
       setTestRuns((prev) => prev + 1);
-      pushMilestone('test_run', `Executed local unit tests (${passed}/${total} passing)`, passed, total);
+      pushMilestone('test_run', `Executed Node VM unit tests (${passed}/${total} passing)`, passed, total);
     },
     [ensureStarted, pushMilestone]
   );
 
   const recordSubmit = useCallback(
-    (passed: number, total: number): TelemetryMilestone[] => {
+    (passed: number, total: number, extraTestRun = false): TelemetryMilestone[] => {
       const submitMilestone: TelemetryMilestone = {
         timestampSec: elapsedRef.current,
         eventType: 'submit',
         testsPassed: passed,
         totalTests: total,
-        summary: `Sealed submission for TEE grading (${passed}/${total} passing)`,
+        summary: `Sealed submission for attestation (${passed}/${total} passing)`,
       };
-      const updated = milestones.length < 50 ? [...milestones, submitMilestone] : milestones;
+      const nextBase = extraTestRun
+        ? [
+            ...milestones,
+            {
+              timestampSec: elapsedRef.current,
+              eventType: 'test_run' as const,
+              testsPassed: passed,
+              totalTests: total,
+              summary: `Auto-ran unit tests on submit (${passed}/${total} passing)`,
+            },
+          ]
+        : milestones;
+      const updated = nextBase.length < 50 ? [...nextBase, submitMilestone] : nextBase.slice(0, 50);
       setMilestones(updated);
       return updated;
     },
     [milestones]
   );
-
-  const loadJudgeDemoProgression = useCallback((totalTests: number) => {
-    if (editDebounceRef.current) {
-      clearTimeout(editDebounceRef.current);
-    }
-    startedRef.current = true;
-    setStarted(true);
-    setElapsedSeconds(42);
-    elapsedRef.current = 42;
-    setEditCount(11);
-    setPasteEvents(0);
-    setPastedChars(0);
-    setTestRuns(2);
-    lastEditSnapshotRef.current = 30;
-    lastTestCountsRef.current = { passed: totalTests, total: totalTests };
-    setMilestones([
-      {
-        timestampSec: 0,
-        eventType: 'start',
-        testsPassed: 0,
-        totalTests,
-        summary: 'Debugging session started (Judge Demo)',
-      },
-      {
-        timestampSec: 12,
-        eventType: 'test_run',
-        testsPassed: 1,
-        totalTests,
-        summary: `Baseline test run before patch (1/${totalTests} passing)`,
-      },
-      {
-        timestampSec: 27,
-        eventType: 'edit',
-        testsPassed: 1,
-        totalTests,
-        summary: 'Applied targeted fix to core logic',
-      },
-      {
-        timestampSec: 42,
-        eventType: 'test_run',
-        testsPassed: totalTests,
-        totalTests,
-        summary: `Prefilled reference fix (${totalTests}/${totalTests} passing)`,
-      },
-    ]);
-  }, []);
 
   const reset = useCallback((totalTests = 3) => {
     if (editDebounceRef.current) {
@@ -187,10 +153,10 @@ export function useProcessTelemetry() {
   }, []);
 
   const getTelemetrySnapshot = useCallback(
-    (overrideMilestones?: TelemetryMilestone[]): ProcessTelemetry => ({
+    (overrideMilestones?: TelemetryMilestone[], overrideTestRuns?: number): ProcessTelemetry => ({
       editCount,
       pasteEvents,
-      testRuns,
+      testRuns: typeof overrideTestRuns === 'number' ? overrideTestRuns : testRuns,
       elapsedSeconds,
       milestones: overrideMilestones ?? milestones,
     }),
@@ -208,7 +174,6 @@ export function useProcessTelemetry() {
     recordPaste,
     recordTestRun,
     recordSubmit,
-    loadJudgeDemoProgression,
     reset,
     getTelemetrySnapshot,
   };

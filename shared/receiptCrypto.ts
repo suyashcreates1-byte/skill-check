@@ -17,68 +17,11 @@ export interface CanonicalReceiptCore {
   codeHashSha256: string;
   telemetryHashSha256: string;
   explanationHashSha256: string;
+  videoHashSha256?: string;
+  videoEvidenceId?: string;
+  curveballHashSha256?: string;
+  checkType?: 'code_and_video' | 'case_and_video';
   issuedAt: string;
-}
-
-/**
- * Produces a deterministic, byte-identical JSON string with strictly ordered keys
- * shared by both the Node.js signing server and the browser WebCrypto verifier.
- * Zero-Leak invariant: finalCode and explanationText are NEVER included.
- */
-export function buildCanonicalReceiptPayload(core: CanonicalReceiptCore): string {
-  const ordered = {
-    serialNumber: String(core.serialNumber),
-    studentName: String(core.studentName),
-    challengeId: String(core.challengeId),
-    challengeTitle: String(core.challengeTitle),
-    domain: String(core.domain),
-    score: Number(core.score),
-    scoreBreakdown: {
-      correctness: Number(core.scoreBreakdown.correctness),
-      processIntegrity: Number(core.scoreBreakdown.processIntegrity),
-      reasoning: Number(core.scoreBreakdown.reasoning),
-    },
-    attestationMode: core.attestationMode,
-    enclaveProvider: String(core.enclaveProvider),
-    codeHashSha256: String(core.codeHashSha256).toLowerCase(),
-    telemetryHashSha256: String(core.telemetryHashSha256).toLowerCase(),
-    explanationHashSha256: String(core.explanationHashSha256).toLowerCase(),
-    issuedAt: String(core.issuedAt),
-  };
-
-  return JSON.stringify(ordered);
-}
-
-export function isValidSha256Hex(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
-}
-
-export function hexToBytes(hex: string): Uint8Array {
-  const clean = hex.trim().toLowerCase();
-  if (clean.length === 0 || clean.length % 2 !== 0 || !/^[a-f0-9]+$/.test(clean)) {
-    throw new Error('Invalid hexadecimal signature string.');
-  }
-  const bytes = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < clean.length; i += 2) {
-    bytes[i / 2] = parseInt(clean.slice(i, i + 2), 16);
-  }
-  return bytes;
-}
-
-export function pemToSpkiBytes(pem: string): Uint8Array {
-  const base64 = pem
-    .replace(/-----BEGIN PUBLIC KEY-----/g, '')
-    .replace(/-----END PUBLIC KEY-----/g, '')
-    .replace(/\s+/g, '');
-  if (!base64) {
-    throw new Error('Public key PEM is empty or malformed.');
-  }
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
 }
 
 export interface ReceiptVerificationSteps {
@@ -88,152 +31,239 @@ export interface ReceiptVerificationSteps {
   canonicalPayload: string;
   signatureValid: boolean;
   signatureDetail: string;
-  attestationMode: 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX' | 'UNKNOWN';
+  attestationMode: string;
   overallValid: boolean;
 }
 
-function toArrayBuffer(view: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(view.byteLength);
-  copy.set(view);
-  return copy.buffer;
+/**
+ * Deterministic canonical JSON payload with strictly ordered keys.
+ * Shared identically by the Node.js signing adapter and the browser WebCrypto verifier.
+ * Optional fields (videoHashSha256, videoEvidenceId, curveballHashSha256, checkType)
+ * are included only when present so previously issued receipts remain verifiable.
+ */
+export function buildCanonicalReceiptPayload(core: CanonicalReceiptCore): string {
+  const payload: Record<string, unknown> = {
+    serialNumber: core.serialNumber,
+    studentName: core.studentName,
+    challengeId: core.challengeId,
+    challengeTitle: core.challengeTitle,
+    domain: core.domain,
+    score: core.score,
+    scoreBreakdown: {
+      correctness: core.scoreBreakdown.correctness,
+      processIntegrity: core.scoreBreakdown.processIntegrity,
+      reasoning: core.scoreBreakdown.reasoning,
+    },
+    attestationMode: core.attestationMode,
+    enclaveProvider: core.enclaveProvider,
+    codeHashSha256: core.codeHashSha256,
+    telemetryHashSha256: core.telemetryHashSha256,
+    explanationHashSha256: core.explanationHashSha256,
+  };
+
+  if (typeof core.videoHashSha256 === 'string' && core.videoHashSha256.length > 0) {
+    payload.videoHashSha256 = core.videoHashSha256;
+  }
+  if (typeof core.videoEvidenceId === 'string' && core.videoEvidenceId.length > 0) {
+    payload.videoEvidenceId = core.videoEvidenceId;
+  }
+  if (typeof core.curveballHashSha256 === 'string' && core.curveballHashSha256.length > 0) {
+    payload.curveballHashSha256 = core.curveballHashSha256;
+  }
+  if (core.checkType === 'code_and_video' || core.checkType === 'case_and_video') {
+    payload.checkType = core.checkType;
+  }
+
+  payload.issuedAt = core.issuedAt;
+  return JSON.stringify(payload);
 }
 
-/**
- * Performs real zero-trust ECDSA P-256 SHA-256 verification using WebCrypto
- * (works natively in modern browsers and Node 20+ via globalThis.crypto.subtle).
- */
+export function isSha256Hex(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const clean = hex.trim().toLowerCase();
+  if (clean.length === 0 || clean.length % 2 !== 0 || !/^[a-f0-9]+$/.test(clean)) {
+    throw new Error('Signature hex string is malformed.');
+  }
+  const buffer = new ArrayBuffer(clean.length / 2);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < clean.length; i += 2) {
+    bytes[i / 2] = parseInt(clean.slice(i, i + 2), 16);
+  }
+  return bytes;
+}
+
+function pemSpkiToDer(pem: string): ArrayBuffer {
+  const stripped = pem
+    .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+    .replace(/-----END PUBLIC KEY-----/g, '')
+    .replace(/\s+/g, '');
+  if (!stripped) {
+    throw new Error('Public key PEM is empty or malformed.');
+  }
+  const binary = atob(stripped);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return buffer;
+}
+
+export function validateReceiptStructure(
+  input: Partial<CanonicalReceiptCore> & {
+    attestationQuote?: string;
+    signatureHex?: string;
+    publicKeyPem?: string;
+  }
+): { valid: boolean; detail: string } {
+  const missing: string[] = [];
+  if (!input.serialNumber) missing.push('serialNumber');
+  if (!input.studentName) missing.push('studentName');
+  if (!input.challengeTitle) missing.push('challengeTitle');
+  if (!input.domain) missing.push('domain');
+  if (typeof input.score !== 'number') missing.push('score');
+  if (!input.scoreBreakdown) missing.push('scoreBreakdown');
+  if (!input.attestationMode) missing.push('attestationMode');
+  if (!input.enclaveProvider) missing.push('enclaveProvider');
+  if (!isSha256Hex(input.codeHashSha256)) missing.push('codeHashSha256 (64-char hex)');
+  if (!isSha256Hex(input.telemetryHashSha256)) missing.push('telemetryHashSha256 (64-char hex)');
+  if (input.explanationHashSha256 && !isSha256Hex(input.explanationHashSha256)) {
+    missing.push('explanationHashSha256 (64-char hex)');
+  }
+  if (input.videoHashSha256 && !isSha256Hex(input.videoHashSha256)) {
+    missing.push('videoHashSha256 (64-char hex)');
+  }
+  if (input.curveballHashSha256 && !isSha256Hex(input.curveballHashSha256)) {
+    missing.push('curveballHashSha256 (64-char hex)');
+  }
+  if (!input.issuedAt) missing.push('issuedAt');
+  if (!input.signatureHex || !/^[a-f0-9]+$/i.test(input.signatureHex)) {
+    missing.push('signatureHex');
+  }
+  if (!input.publicKeyPem || !input.publicKeyPem.includes('BEGIN PUBLIC KEY')) {
+    missing.push('publicKeyPem');
+  }
+
+  if (missing.length > 0) {
+    return {
+      valid: false,
+      detail: `Missing or malformed fields: ${missing.join(', ')}.`,
+    };
+  }
+  return {
+    valid: true,
+    detail: input.videoHashSha256
+      ? input.curveballHashSha256
+        ? 'All required metadata fields and SHA-256 commitments (including video and curveball defense proof) present.'
+        : 'All required metadata fields and SHA-256 commitments (including video proof) present.'
+      : 'All required metadata fields and SHA-256 commitments present.',
+  };
+}
+
 export async function verifyReceiptWithWebCrypto(
-  receipt: Partial<CanonicalReceiptCore> & {
+  input: Partial<CanonicalReceiptCore> & {
+    attestationQuote?: string;
     signatureHex?: string;
     publicKeyPem?: string;
   }
 ): Promise<ReceiptVerificationSteps> {
-  const hasCoreFields =
-    typeof receipt.serialNumber === 'string' &&
-    /^SC-\d{4}-\d{4,8}$/.test(receipt.serialNumber) &&
-    typeof receipt.studentName === 'string' &&
-    receipt.studentName.length > 0 &&
-    typeof receipt.challengeId === 'string' &&
-    receipt.challengeId.length > 0 &&
-    typeof receipt.challengeTitle === 'string' &&
-    receipt.challengeTitle.length > 0 &&
-    typeof receipt.domain === 'string' &&
-    receipt.domain.length > 0 &&
-    typeof receipt.score === 'number' &&
-    Number.isFinite(receipt.score) &&
-    receipt.scoreBreakdown != null &&
-    typeof receipt.scoreBreakdown.correctness === 'number' &&
-    typeof receipt.scoreBreakdown.processIntegrity === 'number' &&
-    typeof receipt.scoreBreakdown.reasoning === 'number' &&
-    (receipt.attestationMode === 'INTEL_TDX_ENCLAVE' ||
-      receipt.attestationMode === 'LOCAL_CRYPTO_SANDBOX') &&
-    typeof receipt.enclaveProvider === 'string' &&
-    receipt.enclaveProvider.length > 0 &&
-    typeof receipt.issuedAt === 'string' &&
-    receipt.issuedAt.length > 0;
-
-  const hasHashes =
-    isValidSha256Hex(receipt.codeHashSha256) &&
-    isValidSha256Hex(receipt.telemetryHashSha256) &&
-    isValidSha256Hex(receipt.explanationHashSha256);
-
-  const hasCryptoEnvelope =
-    typeof receipt.signatureHex === 'string' &&
-    receipt.signatureHex.length >= 120 &&
-    typeof receipt.publicKeyPem === 'string' &&
-    receipt.publicKeyPem.includes('BEGIN PUBLIC KEY');
-
-  const structureValid = Boolean(hasCoreFields && hasHashes && hasCryptoEnvelope);
-  const structureDetail = !hasCoreFields
-    ? 'Missing or invalid required receipt metadata fields.'
-    : !hasHashes
-      ? 'One or more SHA-256 commitments (code, telemetry, explanation) are invalid.'
-      : !hasCryptoEnvelope
-        ? 'Missing ECDSA P-256 signatureHex or SPKI publicKeyPem.'
-        : 'All required metadata fields and three 64-hex SHA-256 commitments present.';
-
-  const attestationMode =
-    receipt.attestationMode === 'INTEL_TDX_ENCLAVE' ||
-    receipt.attestationMode === 'LOCAL_CRYPTO_SANDBOX'
-      ? receipt.attestationMode
-      : 'UNKNOWN';
-
-  if (!structureValid) {
+  const structure = validateReceiptStructure(input);
+  if (!structure.valid) {
     return {
       structureValid: false,
-      structureDetail,
+      structureDetail: structure.detail,
       canonicalReconstructed: false,
       canonicalPayload: '',
       signatureValid: false,
-      signatureDetail: 'Skipped because receipt structure or commitments failed validation.',
-      attestationMode,
+      signatureDetail: 'Skipped signature verification because structure check failed.',
+      attestationMode: input.attestationMode || 'UNKNOWN',
       overallValid: false,
     };
   }
 
   let canonicalPayload = '';
   try {
-    canonicalPayload = buildCanonicalReceiptPayload(receipt as CanonicalReceiptCore);
+    canonicalPayload = buildCanonicalReceiptPayload({
+      serialNumber: input.serialNumber!,
+      studentName: input.studentName!,
+      challengeId: input.challengeId || '',
+      challengeTitle: input.challengeTitle!,
+      domain: input.domain!,
+      score: input.score!,
+      scoreBreakdown: {
+        correctness: input.scoreBreakdown!.correctness,
+        processIntegrity: input.scoreBreakdown!.processIntegrity,
+        reasoning: input.scoreBreakdown!.reasoning,
+      },
+      attestationMode: input.attestationMode!,
+      enclaveProvider: input.enclaveProvider!,
+      codeHashSha256: input.codeHashSha256!,
+      telemetryHashSha256: input.telemetryHashSha256!,
+      explanationHashSha256: input.explanationHashSha256 || '',
+      videoHashSha256: input.videoHashSha256,
+      videoEvidenceId: input.videoEvidenceId,
+      curveballHashSha256: input.curveballHashSha256,
+      checkType: input.checkType,
+      issuedAt: input.issuedAt!,
+    });
   } catch (err) {
     return {
       structureValid: true,
-      structureDetail,
+      structureDetail: structure.detail,
       canonicalReconstructed: false,
       canonicalPayload: '',
       signatureValid: false,
-      signatureDetail:
-        err instanceof Error ? err.message : 'Unable to reconstruct canonical payload.',
-      attestationMode,
+      signatureDetail: err instanceof Error ? err.message : 'Unable to reconstruct canonical payload.',
+      attestationMode: input.attestationMode || 'UNKNOWN',
       overallValid: false,
     };
   }
 
   try {
-    const subtle = globalThis.crypto?.subtle;
-    if (!subtle) {
-      throw new Error('WebCrypto subtle API is unavailable in this environment.');
-    }
-    const spkiBytes = pemToSpkiBytes(receipt.publicKeyPem!);
-    const sigBytes = hexToBytes(receipt.signatureHex!);
-    const dataBytes = new TextEncoder().encode(canonicalPayload);
-
-    const cryptoKey = await subtle.importKey(
+    const derKey = pemSpkiToDer(input.publicKeyPem!);
+    const cryptoKey = await globalThis.crypto.subtle.importKey(
       'spki',
-      toArrayBuffer(spkiBytes),
+      derKey,
       { name: 'ECDSA', namedCurve: 'P-256' },
       false,
       ['verify']
     );
 
-    const valid = await subtle.verify(
+    const signatureBytes = hexToBytes(input.signatureHex!);
+    const payloadBytes = new TextEncoder().encode(canonicalPayload);
+
+    const signatureValid = await globalThis.crypto.subtle.verify(
       { name: 'ECDSA', hash: { name: 'SHA-256' } },
       cryptoKey,
-      toArrayBuffer(sigBytes),
-      toArrayBuffer(dataBytes)
+      signatureBytes,
+      payloadBytes
     );
 
     return {
       structureValid: true,
-      structureDetail,
+      structureDetail: structure.detail,
       canonicalReconstructed: true,
       canonicalPayload,
-      signatureValid: valid,
-      signatureDetail: valid
+      signatureValid,
+      signatureDetail: signatureValid
         ? 'ECDSA P-256 (SHA-256, IEEE P1363) signature matches the canonical payload byte-for-byte.'
         : 'Signature mismatch: payload bytes were altered after signing or public key does not match.',
-      attestationMode,
-      overallValid: valid,
+      attestationMode: input.attestationMode!,
+      overallValid: signatureValid,
     };
   } catch (err) {
     return {
       structureValid: true,
-      structureDetail,
+      structureDetail: structure.detail,
       canonicalReconstructed: true,
       canonicalPayload,
       signatureValid: false,
       signatureDetail:
-        err instanceof Error ? err.message : 'Cryptographic verification failed.',
-      attestationMode,
+        err instanceof Error ? `WebCrypto verification error: ${err.message}` : 'Verification failed.',
+      attestationMode: input.attestationMode || 'UNKNOWN',
       overallValid: false,
     };
   }

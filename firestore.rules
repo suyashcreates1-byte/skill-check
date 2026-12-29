@@ -32,6 +32,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    // Authoritative reviewer RBAC via Firebase Auth custom claim (never client-writable doc)
+    function isReviewer() {
+      return isSignedIn() && request.auth.token.role == 'reviewer';
+    }
+
     // Entity validators synced verbatim with firebase-blueprint.json
     function isValidUser(data) {
       return data.keys().hasAll([
@@ -50,6 +55,7 @@ service cloud.firestore {
         'email',
         'photoURL',
         'role',
+        'selectedDomain',
         'division',
         'institution',
         'createdAt'
@@ -59,10 +65,65 @@ service cloud.firestore {
       && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
       && data.photoURL is string && data.photoURL.size() <= 512
-      && data.role in ['student', 'club_lead']
+      && data.role in ['student', 'reviewer', 'club_lead']
+      && (!('selectedDomain' in data) || data.selectedDomain in ['Technology', 'Biology', 'Commerce', 'Arts'])
       && data.division in ['high_school', 'college_plus']
       && data.institution is string && data.institution.size() <= 140
       && data.createdAt is timestamp;
+    }
+
+    function isValidCurriculum(data) {
+      return data.keys().hasAll([
+        'slug',
+        'title',
+        'roleTitle',
+        'domain',
+        'checkType',
+        'difficulty',
+        'estimatedMinutes',
+        'industrySkills',
+        'roadmap',
+        'taskBrief',
+        'rubric',
+        'createdByUid'
+      ])
+      && data.keys().hasOnly([
+        'slug',
+        'title',
+        'roleTitle',
+        'domain',
+        'checkType',
+        'difficulty',
+        'estimatedMinutes',
+        'industrySkills',
+        'roadmap',
+        'taskBrief',
+        'starterCode',
+        'testCases',
+        'caseTemplate',
+        'rubric',
+        'isAiGenerated',
+        'createdByUid',
+        'createdAt'
+      ])
+      && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 120
+      && data.domain in ['Technology', 'Biology', 'Commerce', 'Arts']
+      && data.checkType in ['code_and_video', 'case_and_video']
+      && data.difficulty in ['Foundational', 'Intermediate', 'Advanced']
+      && data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 60
+      && data.industrySkills is list && data.industrySkills.size() >= 1 && data.industrySkills.size() <= 12
+      && data.roadmap is list && data.roadmap.size() == 3 && data.roadmap[0] is map
+      && data.taskBrief is string && data.taskBrief.size() >= 1 && data.taskBrief.size() <= 4000
+      && (!('starterCode' in data) || (data.starterCode is string && data.starterCode.size() <= 12000))
+      && (!('testCases' in data) || (data.testCases is list && data.testCases.size() <= 10))
+      && (!('caseTemplate' in data) || (data.caseTemplate is string && data.caseTemplate.size() <= 4000))
+      && data.rubric is list && data.rubric.size() >= 1 && data.rubric.size() <= 8 && data.rubric[0] is map
+      && (!('isAiGenerated' in data) || data.isAiGenerated is bool)
+      && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdByUid == request.auth.uid
+      && (!('createdAt' in data) || data.createdAt is string);
     }
 
     function isValidChallenge(data) {
@@ -74,7 +135,8 @@ service cloud.firestore {
         'estimatedMinutes',
         'brokenDescription',
         'starterCode',
-        'testCases'
+        'testCases',
+        'createdByUid'
       ])
       && data.keys().hasOnly([
         'slug',
@@ -84,7 +146,8 @@ service cloud.firestore {
         'estimatedMinutes',
         'brokenDescription',
         'starterCode',
-        'testCases'
+        'testCases',
+        'createdByUid'
       ])
       && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
@@ -94,7 +157,9 @@ service cloud.firestore {
       && data.brokenDescription is string && data.brokenDescription.size() >= 1 && data.brokenDescription.size() <= 1500
       && data.starterCode is string && data.starterCode.size() >= 1 && data.starterCode.size() <= 12000
       && data.testCases is list && data.testCases.size() >= 1 && data.testCases.size() <= 10
-      && data.testCases[0] is map;
+      && data.testCases[0] is map
+      && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdByUid == request.auth.uid;
     }
 
     function isValidTelemetry(t) {
@@ -125,22 +190,30 @@ service cloud.firestore {
         'uid',
         'challengeId',
         'challengeTitle',
+        'domain',
+        'checkType',
         'finalCode',
         'explanationText',
+        'curveballQuestion',
         'telemetry',
         'score',
         'status',
+        'videoEvidenceId',
         'createdAt'
       ])
       && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
       && data.uid == request.auth.uid
       && data.challengeId is string && data.challengeId.size() >= 1 && data.challengeId.size() <= 128 && data.challengeId.matches('^[a-zA-Z0-9_\\-]+$')
-      && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 140
+      && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 160
+      && (!('domain' in data) || (data.domain is string && data.domain.size() <= 80))
+      && (!('checkType' in data) || data.checkType in ['code_and_video', 'case_and_video'])
       && data.finalCode is string && data.finalCode.size() >= 1 && data.finalCode.size() <= 20000
       && data.explanationText is string && data.explanationText.size() <= 4000
+      && (!('curveballQuestion' in data) || (data.curveballQuestion is string && data.curveballQuestion.size() <= 1000))
       && isValidTelemetry(data.telemetry)
       && data.score is number && data.score >= 0 && data.score <= 100
       && data.status in ['draft', 'evaluated', 'attested']
+      && (!('videoEvidenceId' in data) || (data.videoEvidenceId is string && data.videoEvidenceId.size() <= 128))
       && data.createdAt is timestamp;
     }
 
@@ -178,6 +251,7 @@ service cloud.firestore {
         'challengeId',
         'challengeTitle',
         'domain',
+        'checkType',
         'score',
         'scoreBreakdown',
         'attestationMode',
@@ -185,6 +259,15 @@ service cloud.firestore {
         'codeHashSha256',
         'telemetryHashSha256',
         'explanationHashSha256',
+        'explanationText',
+        'curveballQuestion',
+        'curveballHashSha256',
+        'rubricSummary',
+        'videoHashSha256',
+        'videoEvidenceId',
+        'videoReviewedByApi',
+        'apiVideoSummary',
+        'videoAlignmentScore',
         'attestationQuote',
         'signatureHex',
         'publicKeyPem',
@@ -194,10 +277,12 @@ service cloud.firestore {
       ])
       && data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 40 && data.serialNumber.matches('^SC-[0-9]{4}-[0-9]{4,8}$')
       && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == request.auth.uid
       && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
       && (!('challengeId' in data) || (data.challengeId is string && data.challengeId.size() >= 1 && data.challengeId.size() <= 128 && data.challengeId.matches('^[a-zA-Z0-9_\\-]+$')))
-      && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 140
+      && data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 160
       && data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 80
+      && (!('checkType' in data) || data.checkType in ['code_and_video', 'case_and_video'])
       && data.score is number && data.score >= 0 && data.score <= 100
       && isValidScoreBreakdown(data.scoreBreakdown)
       && data.attestationMode in ['INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
@@ -205,12 +290,60 @@ service cloud.firestore {
       && data.codeHashSha256 is string && data.codeHashSha256.size() == 64 && data.codeHashSha256.matches('^[a-f0-9]{64}$')
       && data.telemetryHashSha256 is string && data.telemetryHashSha256.size() == 64 && data.telemetryHashSha256.matches('^[a-f0-9]{64}$')
       && (!('explanationHashSha256' in data) || (data.explanationHashSha256 is string && data.explanationHashSha256.size() == 64 && data.explanationHashSha256.matches('^[a-f0-9]{64}$')))
+      && (!('explanationText' in data) || (data.explanationText is string && data.explanationText.size() <= 4000))
+      && (!('curveballQuestion' in data) || (data.curveballQuestion is string && data.curveballQuestion.size() <= 1000))
+      && (!('curveballHashSha256' in data) || (data.curveballHashSha256 is string && (data.curveballHashSha256 == '' || data.curveballHashSha256.matches('^[a-f0-9]{64}$'))))
+      && (!('rubricSummary' in data) || (data.rubricSummary is string && data.rubricSummary.size() <= 2000))
+      && (!('videoHashSha256' in data) || (data.videoHashSha256 is string && (data.videoHashSha256 == '' || data.videoHashSha256.matches('^[a-f0-9]{64}$'))))
+      && (!('videoEvidenceId' in data) || (data.videoEvidenceId is string && data.videoEvidenceId.size() <= 128))
+      && (!('videoReviewedByApi' in data) || data.videoReviewedByApi is bool)
+      && (!('apiVideoSummary' in data) || (data.apiVideoSummary is string && data.apiVideoSummary.size() <= 2000))
+      && (!('videoAlignmentScore' in data) || data.videoAlignmentScore == null || (data.videoAlignmentScore is number && data.videoAlignmentScore >= 0 && data.videoAlignmentScore <= 100))
       && data.attestationQuote is string && data.attestationQuote.size() >= 1 && data.attestationQuote.size() <= 4096
       && data.signatureHex is string && data.signatureHex.size() >= 1 && data.signatureHex.size() <= 1024 && data.signatureHex.matches('^[a-f0-9]+$')
       && data.publicKeyPem is string && data.publicKeyPem.size() >= 1 && data.publicKeyPem.size() <= 2048
       && data.issuedAt is string && data.issuedAt.size() >= 1 && data.issuedAt.size() <= 64
       && (!('processMilestones' in data) || (data.processMilestones is list && data.processMilestones.size() <= 50 && (data.processMilestones.size() == 0 || data.processMilestones[0] is map)))
       && (!('pasteEvents' in data) || (data.pasteEvents is int && data.pasteEvents >= 0 && data.pasteEvents <= 10000));
+    }
+
+    function isValidEvidenceVideo(data) {
+      return data.keys().hasAll([
+        'uid',
+        'receiptId',
+        'mimeType',
+        'byteLength',
+        'durationSec',
+        'chunkCount',
+        'videoHashSha256',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'receiptId',
+        'mimeType',
+        'byteLength',
+        'durationSec',
+        'chunkCount',
+        'videoHashSha256',
+        'createdAt'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == request.auth.uid
+      && data.receiptId is string && data.receiptId.size() >= 1 && data.receiptId.size() <= 64
+      && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80
+      && data.byteLength is int && data.byteLength > 0 && data.byteLength <= 4200000
+      && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 120
+      && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 25
+      && data.videoHashSha256 is string && data.videoHashSha256.size() == 64 && data.videoHashSha256.matches('^[a-f0-9]{64}$')
+      && data.createdAt is timestamp;
+    }
+
+    function isValidEvidenceChunk(data) {
+      return data.keys().hasAll(['data', 'index'])
+      && data.keys().hasOnly(['data', 'index'])
+      && data.data is string && data.data.size() >= 1 && data.data.size() <= 380000
+      && data.index is int && data.index >= 0 && data.index <= 25;
     }
 
     function isValidOpportunity(data) {
@@ -222,26 +355,90 @@ service cloud.firestore {
         'minScore',
         'estimatedStipendOrRoi',
         'locationType',
-        'description'
+        'description',
+        'createdByUid'
       ])
       && data.keys().hasOnly([
         'title',
         'orgName',
         'type',
         'requiredDomain',
+        'track',
         'minScore',
         'estimatedStipendOrRoi',
         'locationType',
-        'description'
+        'description',
+        'createdByUid'
       ])
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
       && data.orgName is string && data.orgName.size() >= 1 && data.orgName.size() <= 120
       && data.type is string && data.type.size() >= 1 && data.type.size() <= 60
       && data.requiredDomain is string && data.requiredDomain.size() >= 1 && data.requiredDomain.size() <= 80
+      && (!('track' in data) || data.track in ['Technology', 'Biology', 'Commerce', 'Arts'])
       && data.minScore is int && data.minScore >= 0 && data.minScore <= 100
       && data.estimatedStipendOrRoi is string && data.estimatedStipendOrRoi.size() >= 1 && data.estimatedStipendOrRoi.size() <= 80
       && data.locationType is string && data.locationType.size() >= 1 && data.locationType.size() <= 60
-      && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000;
+      && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
+      && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdByUid == request.auth.uid;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+        'applicantUid',
+        'applicantName',
+        'applicantEmail',
+        'opportunityId',
+        'opportunityTitle',
+        'receiptId',
+        'receiptScore',
+        'receiptAttestationMode',
+        'videoEvidenceId',
+        'explanationText',
+        'applicantNote',
+        'status',
+        'reviewerUid',
+        'reviewerName',
+        'humanRubricNotes',
+        'createdAt',
+        'reviewedAt'
+      ])
+      && data.keys().hasOnly([
+        'applicantUid',
+        'applicantName',
+        'applicantEmail',
+        'opportunityId',
+        'opportunityTitle',
+        'receiptId',
+        'receiptScore',
+        'receiptAttestationMode',
+        'videoEvidenceId',
+        'explanationText',
+        'applicantNote',
+        'status',
+        'reviewerUid',
+        'reviewerName',
+        'humanRubricNotes',
+        'createdAt',
+        'reviewedAt'
+      ])
+      && data.applicantUid is string && data.applicantUid.size() >= 1 && data.applicantUid.size() <= 128 && data.applicantUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 120
+      && data.applicantEmail is string && data.applicantEmail.size() <= 180
+      && data.opportunityId is string && data.opportunityId.size() >= 1 && data.opportunityId.size() <= 128 && data.opportunityId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.opportunityTitle is string && data.opportunityTitle.size() >= 1 && data.opportunityTitle.size() <= 140
+      && data.receiptId is string && data.receiptId.size() >= 1 && data.receiptId.size() <= 64
+      && data.receiptScore is number && data.receiptScore >= 0 && data.receiptScore <= 100
+      && data.receiptAttestationMode in ['INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
+      && data.videoEvidenceId is string && data.videoEvidenceId.size() <= 128
+      && data.explanationText is string && data.explanationText.size() <= 4000
+      && data.applicantNote is string && data.applicantNote.size() <= 1500
+      && data.status in ['pending_human_review', 'approved', 'revision_requested', 'rejected']
+      && data.reviewerUid is string && data.reviewerUid.size() <= 128
+      && data.reviewerName is string && data.reviewerName.size() <= 120
+      && data.humanRubricNotes is string && data.humanRubricNotes.size() <= 2000
+      && data.createdAt is timestamp
+      && (data.reviewedAt == null || data.reviewedAt is timestamp);
     }
 
     // Connectivity probe document (non-PII, read-only)
@@ -250,7 +447,7 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // Private user profiles (PII isolated to owner)
+    // Private user profiles (PII isolated to owner; role locked against self-elevation)
     match /users/{uid} {
       allow get: if isOwner(uid) && isValidId(uid);
       allow list: if false;
@@ -258,36 +455,46 @@ service cloud.firestore {
         && isValidId(uid)
         && request.auth.uid == uid
         && isValidUser(incoming())
+        && incoming().role == 'student'
         && incoming().createdAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(uid)
         && isOwner(uid)
         && isValidUser(incoming())
         && incoming().uid == existing().uid
+        && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName',
           'email',
           'photoURL',
-          'role',
+          'selectedDomain',
           'division',
           'institution'
         ]);
       allow delete: if false;
     }
 
-    // Public catalog of debugging challenges (seeded once, immutable)
+    // Multi-domain curricula catalog (public read, reviewer-only create via custom claim, immutable)
+    match /curricula/{curriculumId} {
+      allow get: if isValidId(curriculumId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isReviewer()
+        && isValidId(curriculumId)
+        && isValidCurriculum(incoming())
+        && !exists(/databases/$(database)/documents/curricula/$(curriculumId));
+      allow update, delete: if false;
+    }
+
+    // Public catalog of debugging challenges (reviewer-only create, immutable)
     match /challenges/{challengeId} {
       allow get: if isValidId(challengeId);
       allow list: if true;
       allow create: if isVerifiedUser()
+        && isReviewer()
         && isValidId(challengeId)
         && isValidChallenge(incoming())
-        && challengeId in [
-          'challenge-campus-queue',
-          'challenge-team-balancer',
-          'challenge-privacy-exporter'
-        ]
         && !exists(/databases/$(database)/documents/challenges/$(challengeId));
       allow update, delete: if false;
     }
@@ -310,32 +517,88 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(receiptId)
         && isValidReceipt(incoming())
-        && (
-          incoming().uid == request.auth.uid
-          || (
-            receiptId == 'SC-2026-8419'
-            && !exists(/databases/$(database)/documents/receipts/SC-2026-8419)
-          )
-        );
+        && !exists(/databases/$(database)/documents/receipts/$(receiptId));
       allow update, delete: if false;
     }
 
-    // Public catalog of student & community opportunities (seeded once, immutable)
+    // Video walkthrough evidence (owner or verified reviewer read; owner create; immutable)
+    match /evidenceVideos/{videoId} {
+      allow get: if isSignedIn()
+        && isValidId(videoId)
+        && (existing().uid == request.auth.uid || isReviewer());
+      allow list: if isSignedIn()
+        && (existing().uid == request.auth.uid || isReviewer());
+      allow create: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidEvidenceVideo(incoming())
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/evidenceVideos/$(videoId));
+      allow update, delete: if false;
+
+      match /chunks/{chunkIndex} {
+        allow get, list: if isSignedIn()
+          && isValidId(videoId)
+          && isValidId(chunkIndex)
+          && exists(/databases/$(database)/documents/evidenceVideos/$(videoId))
+          && (get(/databases/$(database)/documents/evidenceVideos/$(videoId)).data.uid == request.auth.uid || isReviewer());
+        allow create: if isVerifiedUser()
+          && isValidId(videoId)
+          && isValidId(chunkIndex)
+          && isValidEvidenceChunk(incoming())
+          && exists(/databases/$(database)/documents/evidenceVideos/$(videoId))
+          && get(/databases/$(database)/documents/evidenceVideos/$(videoId)).data.uid == request.auth.uid
+          && !exists(/databases/$(database)/documents/evidenceVideos/$(videoId)/chunks/$(chunkIndex));
+        allow update, delete: if false;
+      }
+    }
+
+    // Public catalog of student & community opportunities (reviewer-only create, immutable)
     match /communityOpportunities/{oppId} {
       allow get: if isValidId(oppId);
       allow list: if true;
       allow create: if isVerifiedUser()
+        && isReviewer()
         && isValidId(oppId)
         && isValidOpportunity(incoming())
-        && oppId in [
-          'opp-hackathon-slot',
-          'opp-engineering-club',
-          'opp-peer-tutor',
-          'opp-tech-clinic',
-          'opp-lab-assistant'
-        ]
         && !exists(/databases/$(database)/documents/communityOpportunities/$(oppId));
       allow update, delete: if false;
+    }
+
+    // Student applications & human reviewer verdict loop (custom-claim RBAC + anti-self-approval)
+    match /applications/{applicationId} {
+      allow get: if isSignedIn()
+        && isValidId(applicationId)
+        && (existing().applicantUid == request.auth.uid || isReviewer());
+      allow list: if isSignedIn()
+        && (existing().applicantUid == request.auth.uid || isReviewer());
+      allow create: if isVerifiedUser()
+        && isValidId(applicationId)
+        && isValidApplication(incoming())
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'pending_human_review'
+        && incoming().reviewerUid == ''
+        && incoming().reviewerName == ''
+        && incoming().humanRubricNotes == ''
+        && incoming().reviewedAt == null
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/applications/$(applicationId));
+      allow update: if isVerifiedUser()
+        && isValidId(applicationId)
+        && isReviewer()
+        && existing().applicantUid != request.auth.uid
+        && incoming().applicantUid == existing().applicantUid
+        && isValidApplication(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'reviewerUid',
+          'reviewerName',
+          'humanRubricNotes',
+          'reviewedAt'
+        ])
+        && incoming().status in ['approved', 'revision_requested', 'rejected']
+        && incoming().reviewerUid == request.auth.uid
+        && incoming().reviewedAt == request.time;
+      allow delete: if false;
     }
   }
 }
