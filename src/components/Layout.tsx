@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
 import { useSession } from '../context/SessionContext';
 import { SKILL_DOMAINS, type SkillDomain } from '../types/skillcheck';
+import { BrandLogo } from './BrandLogo';
 import { DeepSpaceBackdrop } from './DeepSpaceBackdrop';
 import { DomainSelectorModal } from './DomainSelectorModal';
 
@@ -41,14 +41,10 @@ export function Layout({ children }: { children: ReactNode }) {
             {/* Brand Mark */}
             <Link
               to="/"
-              className="flex items-center gap-2.5 shrink-0 focus-visible:outline-offset-4 whitespace-nowrap"
+              className="inline-flex items-center shrink-0 focus-visible:outline-offset-4 whitespace-nowrap hover:opacity-90 transition-opacity"
+              aria-label="SkillCheck Home"
             >
-              <span className="w-7 h-7 rounded-[6px] border border-[#C6FF4D]/40 bg-[#C6FF4D]/10 flex items-center justify-center text-[#C6FF4D]">
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-              </span>
-              <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#F5F5F5]">
-                SkillCheck
-              </span>
+              <BrandLogo />
             </Link>
 
             {/* Primary Navigation */}

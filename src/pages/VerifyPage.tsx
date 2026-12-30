@@ -5,6 +5,7 @@ import {
   verifyReceiptWithWebCrypto,
   type ReceiptVerificationSteps,
 } from '../../shared/receiptCrypto';
+import { BrandLogo } from '../components/BrandLogo';
 import { useSession } from '../context/SessionContext';
 import { fetchReceiptById } from '../services/firestoreService';
 import type { SkillReceipt } from '../types/skillcheck';
@@ -202,9 +203,19 @@ export function VerifyPage() {
           activeReceipt.apiVideoSummary ||
           activeReceipt.checkType) && (
           <div className="glass-panel rounded-[10px] p-5 space-y-2.5">
-            <p className="text-[12px] font-semibold text-[#F5F5F5]">
-              Public Defense Commitments (Zero-Leak Record)
-            </p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-2">
+                <BrandLogo iconOnly size={20} className="opacity-90" />
+                <p className="text-[12px] font-semibold text-[#F5F5F5]">
+                  Public Defense Commitments (Zero-Leak Record)
+                </p>
+              </div>
+              {activeReceipt.serialNumber && (
+                <span className="font-mono text-[10.5px] text-[#A4A8B0] tabular-nums shrink-0">
+                  {activeReceipt.serialNumber}
+                </span>
+              )}
+            </div>
             {activeReceipt.checkType && (
               <p className="font-mono text-[11.5px] text-[#A4A8B0]">
                 checkType: <span className="text-[#F5F5F5]">{activeReceipt.checkType}</span>

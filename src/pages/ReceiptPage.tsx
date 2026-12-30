@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Check, Copy, Download, Printer, ShieldCheck } from 'lucide-react';
+import { BrandLogo } from '../components/BrandLogo';
 import { fetchReceiptById } from '../services/firestoreService';
 import type { SkillReceipt, TelemetryMilestone } from '../types/skillcheck';
 
@@ -199,12 +200,20 @@ export function ReceiptPage() {
       </div>
 
       {/* Official Shareable Digital Credential */}
-      <article className="credential-sheet rounded-[14px] p-7 sm:p-10 space-y-8">
-        <header className="pb-7 border-b border-white/[0.1] flex flex-col sm:flex-row sm:items-start justify-between gap-6">
+      <article className="credential-sheet relative overflow-hidden rounded-[14px] p-7 sm:p-10 space-y-8">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute -right-10 -top-10 opacity-[0.045] no-print"
+        >
+          <BrandLogo iconOnly size={220} />
+        </div>
+
+        <header className="relative z-10 pb-7 border-b border-white/[0.1] flex flex-col sm:flex-row sm:items-start justify-between gap-6">
           <div className="space-y-2">
-            <p className="text-[12px] font-medium text-[#C6FF4D]">
-              SkillCheck Official Digital Credential
-            </p>
+            <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[#C6FF4D]">
+              <BrandLogo iconOnly size={20} />
+              <span>SkillCheck Official Digital Credential</span>
+            </div>
             <h1 className="text-3xl sm:text-[42px] font-semibold tracking-[-0.03em] leading-[1.05] text-[#F5F5F5]">
               Proof-of-Work Transcript
             </h1>

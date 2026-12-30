@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { VerifiedTranscriptCard } from '../components/VerifiedTranscriptCard';
@@ -31,8 +32,21 @@ export function LandingPage() {
   const navigate = useNavigate();
   const { recentReceipts, curricula, opportunities, selectedDomain, user, signInWithGoogle } =
     useSession();
+  const [signingIn, setSigningIn] = useState(false);
 
   const featuredReceipt = recentReceipts[0] || null;
+
+  const handleGetStarted = async () => {
+    setSigningIn(true);
+    try {
+      const ok = await signInWithGoogle();
+      if (ok) {
+        navigate('/workspace');
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   return (
     <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
@@ -53,29 +67,64 @@ export function LandingPage() {
 
             {/* Primary CTAs */}
             <div className="mt-10 flex flex-wrap items-center gap-3.5">
-              <Link
-                to="/workspace"
-                className="inline-flex items-center gap-2 px-6 py-3 text-[13px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] transition-colors whitespace-nowrap"
-              >
-                <span>Open Workspace</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </Link>
+              {user ? (
+                <Link
+                  to="/workspace"
+                  className="inline-flex items-center gap-2 px-6 py-3 text-[13px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] transition-colors whitespace-nowrap"
+                >
+                  <span>Open Workspace</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleGetStarted()}
+                  className="inline-flex items-center gap-2.5 px-6 py-3 text-[13px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[8px] hover:bg-[#B6F039] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  >
+                    <path
+                      fill="#08090B"
+                      d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.51Z"
+                    />
+                    <path
+                      fill="#08090B"
+                      d="M12 22c2.76 0 5.07-.91 6.76-2.46l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64A9.99 9.99 0 0 0 12 22Z"
+                    />
+                    <path
+                      fill="#08090B"
+                      d="M6.28 13.75A6.01 6.01 0 0 1 5.96 12c0-.61.11-1.2.32-1.75V7.61H2.87A9.99 9.99 0 0 0 2 12c0 1.61.39 3.14 1.08 4.39l3.2-2.64Z"
+                    />
+                    <path
+                      fill="#08090B"
+                      d="M12 6.04c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.07 2.98 14.76 2 12 2a9.99 9.99 0 0 0-9.13 5.61l3.41 2.64c.81-2.41 3.06-4.21 5.72-4.21Z"
+                    />
+                  </svg>
+                  <span>{signingIn ? 'Signing in…' : 'Get Started with Google'}</span>
+                  {!signingIn && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+                </button>
+              )}
               <Link
                 to="/verify"
                 className="px-6 py-3 text-[13px] font-medium border border-white/[0.14] bg-[#111318]/80 backdrop-blur-md text-[#F5F5F5] rounded-[8px] hover:border-white/[0.3] hover:bg-[#171A21]/90 transition-colors whitespace-nowrap"
               >
                 Verify a Credential
               </Link>
-              {!user && (
-                <button
-                  type="button"
-                  onClick={() => void signInWithGoogle()}
-                  className="px-4 py-3 text-[13px] font-medium text-[#A4A8B0] hover:text-[#F5F5F5] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Sign in with Google
-                </button>
-              )}
             </div>
+            {!user && (
+              <p className="mt-4 text-[12px] text-[#A4A8B0]">
+                One-click sign-in · Recruiters and verifiers can inspect credentials publicly at{' '}
+                <Link to="/verify" className="text-[#F5F5F5] underline underline-offset-4 hover:text-[#C6FF4D]">
+                  /verify
+                </Link>
+              </p>
+            )}
           </div>
 
           <div className="mt-14 pt-6 border-t border-white/[0.08] flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] text-[#A4A8B0] tabular-nums">
@@ -134,17 +183,28 @@ export function LandingPage() {
                 Every completed verification check mints a real ECDSA P-256 signed credential stored in Cloud Firestore alongside optional encrypted-access video defense for authorized reviewers
               </p>
               <div className="pt-2 flex flex-wrap gap-3">
+                {user ? (
+                  <Link
+                    to="/workspace"
+                    className="px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors"
+                  >
+                    Open Workspace
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void handleGetStarted()}
+                    className="px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {signingIn ? 'Signing in…' : 'Continue with Google'}
+                  </button>
+                )}
                 <Link
-                  to="/workspace"
-                  className="px-4 py-2 text-[12px] font-semibold bg-[#C6FF4D] text-[#08090B] rounded-[6px] hover:bg-[#B6F039] transition-colors"
-                >
-                  Open Workspace
-                </Link>
-                <Link
-                  to="/review"
+                  to="/verify"
                   className="px-4 py-2 text-[12px] font-medium border border-white/[0.14] text-[#F5F5F5] rounded-[6px] hover:border-white/[0.3] transition-colors"
                 >
-                  Reviewer Desk
+                  Verify Credential
                 </Link>
               </div>
             </div>

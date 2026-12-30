@@ -58,7 +58,7 @@ interface SessionContextValue {
   receiptChallengeTitles: string[];
   catalogLoading: boolean;
   catalogError: string | null;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   selectDomain: (domain: SkillDomain) => Promise<void>;
   claimReviewerAccess: (inviteCode: string) => Promise<ReviewerClaimResult>;
@@ -216,18 +216,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, [refreshUserReceipts]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
+      return true;
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user') return;
+      if (code === 'auth/popup-closed-by-user') return false;
       setAuthError(
         err instanceof Error
           ? err.message
           : 'Google sign-in could not be completed. Please retry.'
       );
+      return false;
     }
   }, []);
 

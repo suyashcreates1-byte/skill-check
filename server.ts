@@ -6,7 +6,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import vm from 'node:vm';
-import { createServer as createViteServer } from 'vite';
 import { buildCanonicalReceiptPayload } from './shared/receiptCrypto.ts';
 
 dotenv.config();
@@ -1472,10 +1471,9 @@ function normalizeMajorList(raw: unknown): GradBuddyMajor[] {
     .filter((x): x is GradBuddyMajor => x !== null);
 }
 
-async function startServer() {
-  const app = express();
-  const defaultJson = express.json({ limit: '256kb' });
-  const largeJson = express.json({ limit: '6mb' });
+export const app = express();
+const defaultJson = express.json({ limit: '256kb' });
+const largeJson = express.json({ limit: '6mb' });
 
   app.use((req, res, next) => {
     if (req.path === '/api/tee/evaluate') {
@@ -2364,7 +2362,16 @@ async function startServer() {
     });
   });
 
+  // Clean JSON 404 for unknown API paths (never fall through to SPA HTML)
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
+export default app;
+
+async function startServer() {
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2383,7 +2390,14 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start SkillCheck server:', err);
-  process.exit(1);
-});
+const isDirectRun =
+  !process.env.VERCEL &&
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectRun) {
+  startServer().catch((err) => {
+    console.error('Failed to start SkillCheck server:', err);
+    process.exit(1);
+  });
+}

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 import type { SkillReceipt } from '../types/skillcheck';
 
 interface VerifiedTranscriptCardProps {
@@ -31,13 +32,16 @@ export function VerifiedTranscriptCard({
     >
       {/* Top registry row */}
       <div className="flex items-start justify-between gap-4 pb-5 border-b border-white/[0.08]">
-        <div>
-          <p className="text-[11px] font-medium text-[#A4A8B0]">
-            Verified Skill Credential
-          </p>
-          <p className="font-mono text-[13px] font-medium text-[#F5F5F5] mt-1 tabular-nums">
-            {receipt.serialNumber}
-          </p>
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandLogo iconOnly size={24} className="opacity-90" />
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-[#A4A8B0]">
+              Verified Skill Credential
+            </p>
+            <p className="font-mono text-[13px] font-medium text-[#F5F5F5] mt-0.5 tabular-nums truncate">
+              {receipt.serialNumber}
+            </p>
+          </div>
         </div>
 
         {/* High-contrast ECDSA P-256 Verified Seal */}
