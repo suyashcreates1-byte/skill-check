@@ -7,6 +7,7 @@ import {
 } from '../../shared/receiptCrypto';
 import { BrandLogo } from '../components/BrandLogo';
 import { useSession } from '../context/SessionContext';
+import { getPinnedPublicKeyPem } from '../lib/signingKey';
 import { fetchReceiptById } from '../services/firestoreService';
 import type { SkillReceipt } from '../types/skillcheck';
 
@@ -39,7 +40,7 @@ export function VerifyPage() {
     setError(null);
     try {
       const parsed = JSON.parse(rawJson) as Partial<SkillReceipt>;
-      const result = await verifyReceiptWithWebCrypto(parsed);
+      const result = await verifyReceiptWithWebCrypto(parsed, getPinnedPublicKeyPem());
       setActiveReceipt(parsed as SkillReceipt);
       setVerification(result);
     } catch (err) {
@@ -135,14 +136,19 @@ export function VerifyPage() {
       {/* Header */}
       <div className="pb-6 border-b border-white/[0.08]">
         <p className="text-[12px] font-medium text-[#C6FF4D]">
-          Zero-Trust Verifier · WebCrypto ECDSA P-256
+          Pinned Public Key Verification · WebCrypto ECDSA P-256
         </p>
         <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] text-[#F5F5F5] mt-1.5">
           Verify a Skill Credential
         </h1>
         <p className="text-[14px] text-[#A4A8B0] mt-2 max-w-[68ch]">
-          Verification executes entirely inside your browser using native WebCrypto (SHA-256 + ECDSA P-256) against the canonical zero-leak payload. Raw submissions and private video remain hidden.
+          Verification runs locally in your browser using native WebCrypto (SHA-256 + ECDSA P-256) against the app&apos;s pinned server public key. Embedded receipt keys are never trusted.
         </p>
+        {!getPinnedPublicKeyPem() && (
+          <p className="mt-3 p-3 rounded-[8px] border border-amber-400/35 bg-amber-950/35 font-mono text-[11.5px] text-amber-200">
+            Pinned public key (VITE_SIGNING_PUBLIC_KEY_B64) is not configured in this build — signatures cannot be trusted until set.
+          </p>
+        )}
       </div>
 
       {/* High-Contrast Verdict Seal Banner */}
@@ -180,8 +186,8 @@ export function VerifyPage() {
               </p>
               <p className="text-[13.5px] text-[#F5F5F5]/90">
                 {verdictValid
-                  ? `Credential ${activeReceipt?.serialNumber} passed every structural, canonical payload, and ECDSA P-256 signature check.`
-                  : 'This payload does not match its ECDSA P-256 signature. Any modified character or score adjustment invalidates verification.'}
+                  ? `Credential ${activeReceipt?.serialNumber} passed structural, canonical payload, and pinned ECDSA P-256 server signature checks.`
+                  : 'This payload failed verification against the pinned server public key. Any modified character or missing pinned key invalidates verification.'}
               </p>
             </div>
           </div>
@@ -219,6 +225,12 @@ export function VerifyPage() {
             {activeReceipt.checkType && (
               <p className="font-mono text-[11.5px] text-[#A4A8B0]">
                 checkType: <span className="text-[#F5F5F5]">{activeReceipt.checkType}</span>
+                {(activeReceipt.testExecutionMode === 'SELF_RUN_UNVERIFIED' ||
+                  activeReceipt.checkType === 'code_and_video') && (
+                  <span className="ml-2 px-1.5 py-0.5 border border-amber-400/35 bg-amber-500/10 text-amber-200 rounded-[4px] text-[10px]">
+                    Self-run (unverified)
+                  </span>
+                )}
               </p>
             )}
             {activeReceipt.curveballHashSha256 && (
@@ -365,7 +377,7 @@ export function VerifyPage() {
                 </div>
                 <div className="p-4">
                   <div className="flex justify-between font-mono text-[11.5px]">
-                    <span className="text-[#F5F5F5]">04 Attestation Mode</span>
+                    <span className="text-[#F5F5F5]">04 Verification Mode</span>
                     <span className="font-mono text-[10.5px] text-[#C6FF4D]">{verification.attestationMode}</span>
                   </div>
                 </div>

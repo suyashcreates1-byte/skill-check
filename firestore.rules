@@ -32,13 +32,9 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    // Authoritative reviewer RBAC via Firebase Auth custom claim OR verified Starter-Tier allowlist
+    // Authoritative reviewer RBAC via server/admin-managed reviewers/{uid} collection
     function isReviewer() {
-      return isSignedIn() && (
-        request.auth.token.role == 'reviewer' ||
-        (request.auth.token.email_verified == true &&
-          request.auth.token.email in ['suyash.creates1@gmail.com', 'judge@skillcheck.demo'])
-      );
+      return isSignedIn() && exists(/databases/$(database)/documents/reviewers/$(request.auth.uid));
     }
 
     // Entity validators synced verbatim with firebase-blueprint.json
@@ -283,7 +279,8 @@ service cloud.firestore {
         'publicKeyPem',
         'issuedAt',
         'processMilestones',
-        'pasteEvents'
+        'pasteEvents',
+        'testExecutionMode'
       ])
       && data.serialNumber is string && data.serialNumber.size() >= 1 && data.serialNumber.size() <= 40 && data.serialNumber.matches('^SC-[0-9]{4}-[0-9]{4,8}$')
       && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
@@ -295,7 +292,8 @@ service cloud.firestore {
       && (!('checkType' in data) || data.checkType in ['code_and_video', 'case_and_video'])
       && data.score is number && data.score >= 0 && data.score <= 100
       && isValidScoreBreakdown(data.scoreBreakdown)
-      && data.attestationMode in ['INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
+      && data.attestationMode in ['SERVER_SIGNED', 'INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
+      && (!('testExecutionMode' in data) || data.testExecutionMode in ['SELF_RUN_UNVERIFIED', 'RUBRIC_GRADED'])
       && data.enclaveProvider is string && data.enclaveProvider.size() >= 1 && data.enclaveProvider.size() <= 120
       && data.codeHashSha256 is string && data.codeHashSha256.size() == 64 && data.codeHashSha256.matches('^[a-f0-9]{64}$')
       && data.telemetryHashSha256 is string && data.telemetryHashSha256.size() == 64 && data.telemetryHashSha256.matches('^[a-f0-9]{64}$')
@@ -439,7 +437,7 @@ service cloud.firestore {
       && data.opportunityTitle is string && data.opportunityTitle.size() >= 1 && data.opportunityTitle.size() <= 140
       && data.receiptId is string && data.receiptId.size() >= 1 && data.receiptId.size() <= 64
       && data.receiptScore is number && data.receiptScore >= 0 && data.receiptScore <= 100
-      && data.receiptAttestationMode in ['INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
+      && data.receiptAttestationMode in ['SERVER_SIGNED', 'INTEL_TDX_ENCLAVE', 'LOCAL_CRYPTO_SANDBOX']
       && data.videoEvidenceId is string && data.videoEvidenceId.size() <= 128
       && data.explanationText is string && data.explanationText.size() <= 4000
       && data.applicantNote is string && data.applicantNote.size() <= 1500
@@ -483,6 +481,13 @@ service cloud.firestore {
           'institution'
         ]);
       allow delete: if false;
+    }
+
+    // Reviewer membership allowlist (owner-only read; locked against client writes)
+    match /reviewers/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow write: if false;
     }
 
     // Multi-domain curricula catalog (public read, reviewer create/update)
@@ -548,13 +553,14 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Publicly verifiable immutable skill receipts
+    // Publicly verifiable immutable skill receipts (direct serial lookup only; listing blocked)
     match /receipts/{receiptId} {
       allow get: if isValidId(receiptId);
-      allow list: if true;
+      allow list: if false;
       allow create: if isVerifiedUser()
         && isValidId(receiptId)
         && isValidReceipt(incoming())
+        && incoming().uid == request.auth.uid
         && !exists(/databases/$(database)/documents/receipts/$(receiptId));
       allow update, delete: if false;
     }

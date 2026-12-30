@@ -6,6 +6,7 @@ import {
   type ReceiptVerificationSteps,
 } from '../../shared/receiptCrypto';
 import { useSession } from '../context/SessionContext';
+import { getPinnedPublicKeyPem } from '../lib/signingKey';
 import {
   createCurriculum,
   createOpportunity,
@@ -52,12 +53,6 @@ function statusLabel(status: ApplicationStatus) {
   return 'Pending Review';
 }
 
-// Required Starter-Tier Firestore reviewer allowlist
-const STARTER_TIER_REVIEWER_EMAILS = new Set([
-  'suyash.creates1@gmail.com',
-  'judge@skillcheck.demo',
-]);
-
 function isPermissionDeniedError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
   const lower = message.toLowerCase();
@@ -69,6 +64,7 @@ export function ReviewPage() {
     user,
     profile,
     isReviewerVerified,
+    isFirestoreReviewer,
     tokenClaimRole,
     reviewerPass,
     reviewerClaimsNote,
@@ -123,12 +119,7 @@ export function ReviewPage() {
   const [creatingOpp, setCreatingOpp] = useState(false);
 
   const hasCustomClaim = tokenClaimRole === 'reviewer';
-  const isAllowlistedEmail = Boolean(
-    user?.emailVerified &&
-      user.email &&
-      STARTER_TIER_REVIEWER_EMAILS.has(user.email.toLowerCase())
-  );
-  const hasFirestoreReviewerAccess = hasCustomClaim || isAllowlistedEmail;
+  const hasFirestoreReviewerAccess = isFirestoreReviewer;
 
   const loadQueue = useCallback(async () => {
     if (!user || !isReviewerVerified) {
@@ -149,9 +140,9 @@ export function ReviewPage() {
         setSelectedAppId(list[0].id);
       }
     } catch (err) {
-      if (isPermissionDeniedError(err) && !hasCustomClaim) {
+      if (isPermissionDeniedError(err) && !hasFirestoreReviewerAccess) {
         setQueueError(
-          'Firestore denied queue read. On the Starter Tier, queue reads and verdict writes require an allowlisted reviewer email or a persistent role="reviewer" custom claim.'
+          'Firestore denied queue read. Queue reads and verdict writes require an entry for your UID in the reviewers collection.'
         );
       } else {
         setQueueError(
@@ -161,7 +152,7 @@ export function ReviewPage() {
     } finally {
       setLoadingQueue(false);
     }
-  }, [user, isReviewerVerified, hasFirestoreReviewerAccess, selectedAppId, hasCustomClaim]);
+  }, [user, isReviewerVerified, hasFirestoreReviewerAccess, selectedAppId]);
 
   useEffect(() => {
     void loadQueue();
@@ -238,7 +229,7 @@ export function ReviewPage() {
         setDossierReceipt(rec);
         if (rec) {
           setStepIndex(Math.max(0, (rec.processMilestones?.length || 1) - 1));
-          const cryptoCheck = await verifyReceiptWithWebCrypto(rec);
+          const cryptoCheck = await verifyReceiptWithWebCrypto(rec, getPinnedPublicKeyPem());
           if (active) setDossierCrypto(cryptoCheck);
         } else {
           setDossierCrypto(null);
@@ -406,7 +397,7 @@ export function ReviewPage() {
         addSessionCurriculum(generated);
         if (isPermissionDeniedError(saveErr) && !hasFirestoreReviewerAccess) {
           setNotice(
-            `Generated "${generated.title}" for live preview in /workspace. Saving to Cloud Firestore requires an allowlisted reviewer account.`
+            `Generated "${generated.title}" for live preview in /workspace. Saving to Cloud Firestore requires a reviewers/{uid} membership record.`
           );
         } else {
           setNotice(
@@ -588,11 +579,9 @@ export function ReviewPage() {
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-end">
           <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium px-2.5 py-1.5 border border-[#C6FF4D]/35 bg-[#C6FF4D]/10 text-[#C6FF4D] rounded-[6px]">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-            {hasCustomClaim
-              ? 'Reviewer Claim'
-              : isAllowlistedEmail
-                ? 'Authorized Reviewer'
-                : 'Generator Pass Active'}
+            {hasFirestoreReviewerAccess
+              ? 'Authorized Reviewer'
+              : 'Generator Pass Active'}
           </span>
           {!hasCustomClaim && (
             <button
@@ -620,7 +609,7 @@ export function ReviewPage() {
             Session Access Notice ({user.email || 'Unlisted Account'})
           </p>
           <p className="text-[#A4A8B0]">
-            Your invite code unlocked the <strong className="text-[#F5F5F5]">Role Generator</strong> for this session so you can create and preview custom blueprints in <code className="font-mono text-[#F5F5F5]">/workspace</code>. Reading the Firestore review queue or saving verdicts requires an allowlisted reviewer email or a <code className="font-mono text-[#F5F5F5]">role=&quot;reviewer&quot;</code> custom claim.
+            Your invite code unlocked the <strong className="text-[#F5F5F5]">Role Generator</strong> for this session so you can create and preview custom blueprints in <code className="font-mono text-[#F5F5F5]">/workspace</code>. Reading the Firestore review queue or saving verdicts requires an entry for your UID in <code className="font-mono text-[#F5F5F5]">reviewers/{user.uid}</code>.
           </p>
         </div>
       )}

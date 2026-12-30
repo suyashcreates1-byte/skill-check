@@ -102,7 +102,7 @@ export function useProcessTelemetry() {
       ensureStarted();
       lastTestCountsRef.current = { passed, total };
       setTestRuns((prev) => prev + 1);
-      pushMilestone('test_run', `Executed Node VM unit tests (${passed}/${total} passing)`, passed, total);
+      pushMilestone('test_run', `Executed browser tests — Self-run (unverified) (${passed}/${total} passing)`, passed, total);
     },
     [ensureStarted, pushMilestone]
   );
@@ -114,7 +114,7 @@ export function useProcessTelemetry() {
         eventType: 'submit',
         testsPassed: passed,
         totalTests: total,
-        summary: `Sealed submission for attestation (${passed}/${total} passing)`,
+        summary: `Sealed submission for server signing (${passed}/${total} passing)`,
       };
       const nextBase = extraTestRun
         ? [

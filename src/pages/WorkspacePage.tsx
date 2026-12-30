@@ -288,77 +288,84 @@ export function WorkspacePage() {
     });
   };
 
-  const executeServerTests = async (): Promise<ChallengeTestSummary> => {
+  const executeWorkerTests = async (): Promise<ChallengeTestSummary> => {
     if (!activeCurriculum) throw new Error('Select a role check first.');
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 12000);
-    try {
-      const response = await fetch('/api/workspace/run-tests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          challengeId: activeCurriculum.id,
-          code: draftText,
-          testCases: activeCurriculum.testCases || [],
-        }),
-        signal: controller.signal,
-      });
+    return new Promise<ChallengeTestSummary>((resolve, reject) => {
+      const worker = new Worker(
+        new URL('../workers/testRunner.worker.ts', import.meta.url),
+        { type: 'module' }
+      );
+      let settled = false;
 
-      const rawText = await response.text();
-      let parsed: Record<string, unknown> | null = null;
-      try {
-        parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
-      } catch {
-        parsed = null;
-      }
-
-      if (!response.ok) {
-        const msg =
-          (parsed && typeof parsed.error === 'string' && parsed.error) ||
-          `Test runner returned HTTP ${response.status}.`;
-        throw new Error(msg);
-      }
-
-      if (!parsed) {
-        throw new Error('Test runner returned an empty or invalid JSON response.');
-      }
-
-      const rawResults = Array.isArray(parsed.results)
-        ? (parsed.results as ChallengeTestSummary['results'])
-        : [];
-      const passedCount =
-        typeof parsed.passedCount === 'number'
-          ? parsed.passedCount
-          : rawResults.filter((r) => Boolean(r?.passed)).length;
-      const totalCount =
-        typeof parsed.totalCount === 'number' && parsed.totalCount > 0
-          ? parsed.totalCount
-          : rawResults.length || activeCurriculum.testCases?.length || 1;
-      const runtimeError =
-        typeof parsed.runtimeError === 'string' && parsed.runtimeError.trim()
-          ? parsed.runtimeError.trim()
-          : undefined;
-
-      if (rawResults.length === 0 && !runtimeError) {
-        throw new Error('No test case results were returned by the execution runtime.');
-      }
-
-      return {
-        passed: passedCount,
-        total: totalCount,
-        executionMs:
-          typeof parsed.executionMs === 'number' ? parsed.executionMs : undefined,
-        results: rawResults,
-        runtimeError,
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        worker.terminate();
+        cb();
       };
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Test execution timed out after 12 seconds. Please retry.');
-      }
-      throw err;
-    } finally {
-      window.clearTimeout(timer);
-    }
+
+      const timer = window.setTimeout(() => {
+        finish(() => {
+          reject(
+            new Error(
+              'Test execution timed out after 3 seconds and the worker was terminated. Check for an infinite loop.'
+            )
+          );
+        });
+      }, 3000);
+
+      worker.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
+        const payload = event.data;
+        if (!payload || payload.ok === false) {
+          const msg =
+            (payload && typeof payload.error === 'string' && payload.error) ||
+            'Browser test worker reported an error.';
+          finish(() => reject(new Error(msg)));
+          return;
+        }
+
+        const rawResults = Array.isArray(payload.results)
+          ? (payload.results as ChallengeTestSummary['results'])
+          : [];
+        const passedCount =
+          typeof payload.passedCount === 'number'
+            ? payload.passedCount
+            : rawResults.filter((r) => Boolean(r?.passed)).length;
+        const totalCount =
+          typeof payload.totalCount === 'number' && payload.totalCount > 0
+            ? payload.totalCount
+            : rawResults.length || activeCurriculum.testCases?.length || 1;
+        const runtimeError =
+          typeof payload.runtimeError === 'string' && payload.runtimeError.trim()
+            ? payload.runtimeError.trim()
+            : undefined;
+
+        finish(() =>
+          resolve({
+            passed: passedCount,
+            total: totalCount,
+            executionMs:
+              typeof payload.executionMs === 'number' ? payload.executionMs : undefined,
+            results: rawResults,
+            runtimeError,
+            selfRunUnverified: true,
+          })
+        );
+      };
+
+      worker.onerror = (event: ErrorEvent) => {
+        finish(() =>
+          reject(new Error(event.message || 'Browser test worker crashed during execution.'))
+        );
+      };
+
+      worker.postMessage({
+        challengeId: activeCurriculum.id,
+        code: draftText,
+        testCases: activeCurriculum.testCases || [],
+      });
+    });
   };
 
   const handleRunTests = async () => {
@@ -368,13 +375,13 @@ export function WorkspacePage() {
     setSealError(null);
     setTestConsoleExpanded(true);
     try {
-      const summary = await executeServerTests();
+      const summary = await executeWorkerTests();
       setTestSummary(summary);
       setLastTestRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       telemetry.recordTestRun(summary.passed, summary.total);
       revealTestConsole();
     } catch (err) {
-      setTestError(err instanceof Error ? err.message : 'Unable to reach server test runner.');
+      setTestError(err instanceof Error ? err.message : 'Unable to execute tests in browser worker.');
       revealTestConsole();
     } finally {
       setRunningTests(false);
@@ -383,14 +390,23 @@ export function WorkspacePage() {
 
   const handleGenerateCurveball = async () => {
     if (!activeCurriculum) return;
+    if (!user) {
+      setShowSignInPrompt(true);
+      setCurveballError('Sign in with Google to generate a targeted defense question.');
+      return;
+    }
     setCurveballLoading(true);
     setCurveballError(null);
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 13000);
     try {
+      const idToken = await user.getIdToken();
       const response = await fetch('/api/workspace/curveball', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           challengeTitle: activeCurriculum.title,
           domain: activeCurriculum.domain,
@@ -462,7 +478,7 @@ export function WorkspacePage() {
         setSealStage('testing');
         setRunningTests(true);
         try {
-          const ran = await executeServerTests();
+          const ran = await executeWorkerTests();
           setTestSummary(ran);
           passed = ran.passed;
           total = Math.max(1, ran.total || activeCurriculum.testCases?.length || 1);
@@ -495,9 +511,13 @@ export function WorkspacePage() {
       const timer = setTimeout(() => controller.abort(), 32000);
       let data: TeeEvaluateResponse;
       try {
+        const idToken = await user.getIdToken();
         const response = await fetch('/api/tee/evaluate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify({
             challengeId: activeCurriculum.id,
             challengeTitle: activeCurriculum.title,
@@ -507,7 +527,6 @@ export function WorkspacePage() {
             rubric: activeCurriculum.rubric,
             curveballQuestion: curveballQuestion || undefined,
             studentName,
-            uid: user.uid,
             finalCode: draftText,
             explanationText: explanationTrimmed,
             testSummary: { passed, total },
@@ -844,7 +863,7 @@ export function WorkspacePage() {
                       ariaLabel={`Code editor for ${activeCurriculum.title}`}
                     />
                     <p className="font-mono text-[11px] text-[#A4A8B0]">
-                      Tab inserts 2 spaces · Executes in an isolated Node VM runtime (1500ms limit, zero network/filesystem access)
+                      Tab inserts 2 spaces · Browser-Run Tests (Self-run, unverified) · 3s worker timeout
                     </p>
                   </>
                 ) : (
@@ -886,10 +905,13 @@ export function WorkspacePage() {
                   }`}
                 >
                   <div className="px-4 py-3 border-b border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <h3 className="text-[13px] font-semibold text-[#F5F5F5]">
                         Test Results Console
                       </h3>
+                      <span className="font-mono text-[10px] font-medium px-2 py-0.5 border border-amber-400/35 bg-amber-500/10 text-amber-200 rounded-[4px]">
+                        Self-run (unverified)
+                      </span>
                       {runningTests ? (
                         <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#C6FF4D]">
                           <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
@@ -1227,7 +1249,7 @@ export function WorkspacePage() {
                 <div className="glass-panel rounded-[10px] p-5 space-y-3">
                   <ol className="space-y-1.5 font-mono text-[11.5px]">
                     <li className={sealStage === 'testing' ? 'text-[#C6FF4D]' : 'text-emerald-300'}>
-                      01 {isCodeMode ? 'Executing tests in isolated Node VM' : 'Preparing brief for rubric evaluation'}
+                      01 {isCodeMode ? 'Running browser tests (Self-run, unverified)' : 'Preparing brief for rubric evaluation'}
                     </li>
                     <li className={sealStage === 'hashing' ? 'text-[#C6FF4D]' : sealStage === 'testing' ? 'text-[#A4A8B0]' : 'text-emerald-300'}>
                       02 Computing SHA-256 commitments

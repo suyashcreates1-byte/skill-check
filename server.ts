@@ -5,7 +5,6 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import vm from 'node:vm';
 import { buildCanonicalReceiptPayload } from './shared/receiptCrypto.ts';
 
 dotenv.config();
@@ -79,10 +78,15 @@ async function verifyFirebaseBearerToken(authHeader?: string): Promise<VerifiedF
     throw new Error('Firebase project configuration missing on server.');
   }
 
-  const header = JSON.parse(base64UrlToBuffer(parts[0]).toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
+  let header: { alg?: string; kid?: string };
+  try {
+    header = JSON.parse(base64UrlToBuffer(parts[0]).toString('utf8')) as {
+      alg?: string;
+      kid?: string;
+    };
+  } catch {
+    throw new Error('Malformed Firebase ID token.');
+  }
   if (header.alg !== 'RS256' || !header.kid) {
     throw new Error('Unsupported token algorithm or missing key ID.');
   }
@@ -100,7 +104,12 @@ async function verifyFirebaseBearerToken(authHeader?: string): Promise<VerifiedF
     throw new Error('Firebase ID token signature verification failed.');
   }
 
-  const payload = JSON.parse(base64UrlToBuffer(parts[1]).toString('utf8')) as Record<string, unknown>;
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(base64UrlToBuffer(parts[1]).toString('utf8')) as Record<string, unknown>;
+  } catch {
+    throw new Error('Malformed Firebase ID token.');
+  }
   const nowSec = Math.floor(Date.now() / 1000);
   if (payload.aud !== firebaseProjectId) {
     throw new Error('Token audience mismatch.');
@@ -110,6 +119,9 @@ async function verifyFirebaseBearerToken(authHeader?: string): Promise<VerifiedF
   }
   if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
     throw new Error('Firebase ID token has expired.');
+  }
+  if (typeof payload.iat === 'number' && payload.iat > nowSec + 300) {
+    throw new Error('Firebase ID token issued-at timestamp is invalid.');
   }
   const uid = typeof payload.user_id === 'string' ? payload.user_id : typeof payload.sub === 'string' ? payload.sub : '';
   if (!uid) {
@@ -121,6 +133,25 @@ async function verifyFirebaseBearerToken(authHeader?: string): Promise<VerifiedF
     email: typeof payload.email === 'string' ? payload.email : '',
     role: typeof payload.role === 'string' ? payload.role : 'student',
   };
+}
+
+interface AuthenticatedRequest extends express.Request {
+  user?: VerifiedFirebaseUser;
+}
+
+async function requireFirebaseAuth(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  try {
+    req.user = await verifyFirebaseBearerToken(req.headers.authorization);
+    next();
+  } catch (err) {
+    res.status(401).json({
+      error: err instanceof Error ? err.message : 'Valid Firebase ID token required.',
+    });
+  }
 }
 
 function timingSafeStringMatch(a: string, b: string): boolean {
@@ -165,26 +196,60 @@ function createGeminiClient() {
   });
 }
 
-const SANDBOX_PROVIDER_LABEL =
-  'SkillCheck ECDSA P-256 Sandbox Signer (Live Intel TDX activates via TEE_API_KEY)';
+const SIGNER_PROVIDER_LABEL = 'SkillCheck Server ECDSA P-256 Signer';
 
-const { privateKey: sandboxPrivateKey, publicKey: sandboxPublicKey } =
-  crypto.generateKeyPairSync('ec', {
-    namedCurve: 'P-256',
-  });
+interface LoadedSigningKeys {
+  privateKey: crypto.KeyObject;
+  publicKeyPem: string;
+}
 
-const sandboxPublicKeyPem = sandboxPublicKey.export({
-  type: 'spki',
-  format: 'pem',
-}) as string;
+let cachedSigningKeys: LoadedSigningKeys | null = null;
+let signingKeyError: string | null = null;
+
+function loadSigningKeys(): LoadedSigningKeys | null {
+  if (cachedSigningKeys) return cachedSigningKeys;
+  const rawB64 = process.env.SIGNING_PRIVATE_KEY_B64?.trim();
+  if (!rawB64) {
+    signingKeyError =
+      'SIGNING_PRIVATE_KEY_B64 is not configured on the server. Receipt signing is disabled (fail closed).';
+    return null;
+  }
+
+  try {
+    const pem = Buffer.from(rawB64.replace(/\s+/g, ''), 'base64').toString('utf8').trim();
+    if (!pem.includes('PRIVATE KEY')) {
+      throw new Error('Decoded SIGNING_PRIVATE_KEY_B64 does not contain a valid PEM private key.');
+    }
+    const privateKey = crypto.createPrivateKey(pem);
+    if (
+      privateKey.asymmetricKeyType !== 'ec' ||
+      privateKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1'
+    ) {
+      throw new Error('SIGNING_PRIVATE_KEY_B64 must be an ECDSA P-256 (prime256v1) private key.');
+    }
+    const publicKeyPem = crypto
+      .createPublicKey(privateKey)
+      .export({ type: 'spki', format: 'pem' }) as string;
+
+    cachedSigningKeys = { privateKey, publicKeyPem };
+    signingKeyError = null;
+    return cachedSigningKeys;
+  } catch (err) {
+    signingKeyError =
+      err instanceof Error
+        ? `Invalid SIGNING_PRIVATE_KEY_B64: ${err.message}`
+        : 'Invalid SIGNING_PRIVATE_KEY_B64 configuration.';
+    return null;
+  }
+}
 
 function sha256Hex(input: string | Buffer): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
-function signCanonicalPayload(canonicalPayload: string): string {
+function signCanonicalPayload(canonicalPayload: string, privateKey: crypto.KeyObject): string {
   const sig = crypto.sign('sha256', Buffer.from(canonicalPayload, 'utf8'), {
-    key: sandboxPrivateKey,
+    key: privateKey,
     dsaEncoding: 'ieee-p1363',
   });
   return sig.toString('hex');
@@ -297,164 +362,11 @@ function scoreSubmission(
       reasoning,
     },
     notes: {
-      correctness: `${clampedPassed}/${safeTotal} automated assertions passed inside isolated Node VM execution.`,
+      correctness: `${clampedPassed}/${safeTotal} browser-run tests passed (Self-run, unverified).`,
       processIntegrity: processNote,
       reasoning: `Evaluated ${wordCount} words across ${sentences} sentence(s) with ${keywordHits} domain-specific causal references.`,
     },
   };
-}
-
-interface SandboxTestResult {
-  name: string;
-  description?: string;
-  passed: boolean;
-  expected: string;
-  actual: string;
-  error?: string;
-}
-
-interface CustomTestCaseInput {
-  name: string;
-  description?: string;
-  assertionCode: string;
-}
-
-function stripExports(src: string): string {
-  return src
-    .replace(/^\s*export\s+default\s+/gm, '')
-    .replace(/^\s*export\s+(?=(?:async\s+)?function|const|let|var|class)/gm, '');
-}
-
-function formatValue(val: unknown): string {
-  if (val === undefined) return 'undefined';
-  if (typeof val === 'number') {
-    if (Number.isNaN(val)) return 'NaN';
-    if (!Number.isFinite(val)) return val > 0 ? 'Infinity' : '-Infinity';
-    return String(val);
-  }
-  try {
-    return typeof val === 'string' ? val : JSON.stringify(val);
-  } catch {
-    return String(val);
-  }
-}
-
-function createSafeSandbox() {
-  const activeTimers = new Set<ReturnType<typeof setTimeout>>();
-
-  const safeSetTimeout = (fn: () => void, ms?: number) => {
-    const clampedMs = Math.max(0, Math.min(500, Number(ms) || 0));
-    const timer = setTimeout(() => {
-      activeTimers.delete(timer);
-      if (typeof fn === 'function') fn();
-    }, clampedMs);
-    activeTimers.add(timer);
-    return timer;
-  };
-
-  const safeClearTimeout = (timer: ReturnType<typeof setTimeout>) => {
-    activeTimers.delete(timer);
-    clearTimeout(timer);
-  };
-
-  const deepEqual = (a: unknown, b: unknown): boolean => {
-    if (Object.is(a, b)) return true;
-    if (typeof a !== typeof b || a === null || b === null) return false;
-    if (typeof a !== 'object') return false;
-    if (Array.isArray(a) !== Array.isArray(b)) return false;
-    const keysA = Object.keys(a as Record<string, unknown>);
-    const keysB = Object.keys(b as Record<string, unknown>);
-    if (keysA.length !== keysB.length) return false;
-    return keysA.every((k) =>
-      deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
-    );
-  };
-
-  const assertHelper = {
-    ok: (value: unknown, msg?: string) => {
-      if (!value) throw new Error(msg || `Expected truthy value, received ${formatValue(value)}`);
-    },
-    equal: (actual: unknown, expected: unknown, msg?: string) => {
-      if (actual != expected) {
-        throw new Error(msg || `Expected ${formatValue(expected)}, received ${formatValue(actual)}`);
-      }
-    },
-    strictEqual: (actual: unknown, expected: unknown, msg?: string) => {
-      if (!Object.is(actual, expected)) {
-        throw new Error(msg || `Expected ${formatValue(expected)}, received ${formatValue(actual)}`);
-      }
-    },
-    deepEqual: (actual: unknown, expected: unknown, msg?: string) => {
-      if (!deepEqual(actual, expected)) {
-        throw new Error(msg || `Expected ${formatValue(expected)}, received ${formatValue(actual)}`);
-      }
-    },
-    throws: (fn: () => unknown, msg?: string) => {
-      let threw = false;
-      try {
-        fn();
-      } catch {
-        threw = true;
-      }
-      if (!threw) throw new Error(msg || 'Expected function to throw.');
-    },
-    doesNotReject: async (fn: () => Promise<unknown>, msg?: string) => {
-      try {
-        await fn();
-      } catch (err) {
-        throw new Error(msg || `Promise unexpectedly rejected: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    },
-  };
-
-  const sandbox = {
-    // Explicit null shadow for disallowed globals
-    process: undefined,
-    require: undefined,
-    module: undefined,
-    exports: undefined,
-    global: undefined,
-    globalThis: undefined,
-    Buffer: undefined,
-    fetch: undefined,
-    fs: undefined,
-    // Safe built-ins & minimal helpers
-    setTimeout: safeSetTimeout,
-    clearTimeout: safeClearTimeout,
-    Promise,
-    Array,
-    Object,
-    Set,
-    Map,
-    Math,
-    Number,
-    String,
-    Boolean,
-    JSON,
-    RegExp,
-    Error,
-    TypeError,
-    RangeError,
-    Date,
-    console: {
-      log: () => {},
-      warn: () => {},
-      error: () => {},
-    },
-    assert: assertHelper,
-    __delay: (ms: number, value: unknown) =>
-      new Promise((resolve) => safeSetTimeout(() => resolve(value), ms)),
-    __fmt: formatValue,
-  };
-
-  const cleanup = () => {
-    for (const t of activeTimers) {
-      clearTimeout(t);
-    }
-    activeTimers.clear();
-  };
-
-  return { sandbox, cleanup };
 }
 
 async function runWithTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -466,632 +378,6 @@ async function runWithTimeout<T>(promise: Promise<T>, ms: number, message: strin
     return await Promise.race([promise, timeoutPromise]);
   } finally {
     if (timer) clearTimeout(timer);
-  }
-}
-
-async function runChallengeInNodeVm(
-  challengeId: string,
-  userCode: string,
-  testCases: CustomTestCaseInput[]
-): Promise<{
-  results: SandboxTestResult[];
-  passedCount: number;
-  totalCount: number;
-  executionMs: number;
-  runtimeError?: string;
-}> {
-  const startedAt = Date.now();
-  const cleanedCode = stripExports(userCode);
-  const { sandbox, cleanup } = createSafeSandbox();
-
-  try {
-    const context = vm.createContext(sandbox, {
-      codeGeneration: { strings: false, wasm: false },
-    });
-
-    if (challengeId === 'curriculum-tech-ml') {
-      const harnessScript = `
-        (() => {
-          ${cleanedCode}
-          if (typeof cosineSimilarity !== 'function') {
-            throw new Error('Expected function cosineSimilarity(vecA, vecB) to be defined.');
-          }
-          const results = [];
-
-          try {
-            const same = cosineSimilarity([3, 4], [3, 4]);
-            const ortho = cosineSimilarity([1, 0], [0, 1]);
-            const passed =
-              typeof same === 'number' &&
-              Number.isFinite(same) &&
-              Math.abs(same - 1) < 1e-6 &&
-              typeof ortho === 'number' &&
-              Math.abs(ortho) < 1e-6;
-            results.push({
-              name: 'Computes accurate similarity for identical and orthogonal vectors',
-              description: 'Identical non-zero vectors return 1; orthogonal vectors return 0.',
-              passed,
-              expected: 'same≈1, ortho≈0',
-              actual: 'same=' + __fmt(same) + ', ortho=' + __fmt(ortho),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Computes accurate similarity for identical and orthogonal vectors',
-              description: 'Identical non-zero vectors return 1; orthogonal vectors return 0.',
-              passed: false,
-              expected: 'same≈1, ortho≈0',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const zero = cosineSimilarity([0, 0, 0], [1, 2, 3]);
-            const passed = zero === 0;
-            results.push({
-              name: 'Handles zero-magnitude vector without NaN',
-              description: 'Returns 0 cleanly when either input vector has zero magnitude.',
-              passed,
-              expected: '0',
-              actual: __fmt(zero),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Handles zero-magnitude vector without NaN',
-              description: 'Returns 0 cleanly when either input vector has zero magnitude.',
-              passed: false,
-              expected: '0',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            let threwMismatch = false;
-            try {
-              cosineSimilarity([1, 2], [1, 2, 3]);
-            } catch {
-              threwMismatch = true;
-            }
-            let threwEmpty = false;
-            try {
-              cosineSimilarity([], []);
-            } catch {
-              threwEmpty = true;
-            }
-            const passed = threwMismatch && threwEmpty;
-            results.push({
-              name: 'Throws explicit error on mismatched dimensions or empty vectors',
-              description: 'Fails fast instead of silently returning NaN when vector lengths differ.',
-              passed,
-              expected: 'throws on mismatch and empty inputs',
-              actual: 'mismatchThrew=' + threwMismatch + ', emptyThrew=' + threwEmpty,
-            });
-          } catch (err) {
-            results.push({
-              name: 'Throws explicit error on mismatched dimensions or empty vectors',
-              description: 'Fails fast instead of silently returning NaN when vector lengths differ.',
-              passed: false,
-              expected: 'throws on mismatch and empty inputs',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          return results;
-        })();
-      `;
-      const results = vm.runInContext(harnessScript, context, { timeout: 1500 }) as SandboxTestResult[];
-      return {
-        results,
-        passedCount: results.filter((r) => r.passed).length,
-        totalCount: results.length,
-        executionMs: Date.now() - startedAt,
-      };
-    }
-
-    if (challengeId === 'curriculum-bio-seq') {
-      const harnessScript = `
-        (() => {
-          ${cleanedCode}
-          if (typeof analyzeSequences !== 'function') {
-            throw new Error('Expected function analyzeSequences(records, minGcRatio) to be defined.');
-          }
-          const dataset = [
-            { id: 'r1', sequence: 'atgcnnGTAC', quality: 32 },
-            { id: 'r2', sequence: 'ggccggtaaa', quality: 30 },
-            { id: 'r3', sequence: 'atatatatat', quality: 35 },
-            { id: 'r4', sequence: 'ggggcccc', quality: 18 },
-          ];
-          const results = [];
-
-          try {
-            const out = analyzeSequences(dataset, 0.4);
-            const r1 = Array.isArray(out) ? out.find((x) => x.id === 'r1') : null;
-            const passed = Boolean(r1 && Math.abs(r1.gcContent - 0.5) < 0.01);
-            results.push({
-              name: 'Normalizes case and excludes ambiguous N bases from GC ratio',
-              description: 'Computes GC% over valid A/T/C/G bases only regardless of lowercase input.',
-              passed,
-              expected: 'r1.gcContent === 0.5',
-              actual: r1 ? __fmt(r1.gcContent) : 'r1 missing from output',
-            });
-          } catch (err) {
-            results.push({
-              name: 'Normalizes case and excludes ambiguous N bases from GC ratio',
-              description: 'Computes GC% over valid A/T/C/G bases only regardless of lowercase input.',
-              passed: false,
-              expected: 'r1.gcContent === 0.5',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const out = analyzeSequences(dataset, 0.4);
-            const ids = Array.isArray(out) ? out.map((x) => x.id).sort() : [];
-            const passed = ids.length === 2 && ids[0] === 'r1' && ids[1] === 'r2';
-            results.push({
-              name: 'Filters out low-quality (<25) and low-GC reads',
-              description: 'Retains only r1 and r2 meeting quality >= 25 and gcContent >= 0.4.',
-              passed,
-              expected: '["r1","r2"]',
-              actual: __fmt(ids),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Filters out low-quality (<25) and low-GC reads',
-              description: 'Retains only r1 and r2 meeting quality >= 25 and gcContent >= 0.4.',
-              passed: false,
-              expected: '["r1","r2"]',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const out = analyzeSequences(dataset, 0.4);
-            const passed =
-              Array.isArray(out) &&
-              out.length === 2 &&
-              out[0].id === 'r2' &&
-              out[0].gcContent === 0.6 &&
-              out[0].hasStopCodon === true;
-            results.push({
-              name: 'Sorts passing reads by GC content descending and detects stop codons',
-              description: 'Orders r2 (0.6) before r1 (0.5) and flags TAA stop codon.',
-              passed,
-              expected: 'r2 first (gcContent=0.6, hasStopCodon=true)',
-              actual: Array.isArray(out) && out[0] ? __fmt(out[0]) : 'invalid output',
-            });
-          } catch (err) {
-            results.push({
-              name: 'Sorts passing reads by GC content descending and detects stop codons',
-              description: 'Orders r2 (0.6) before r1 (0.5) and flags TAA stop codon.',
-              passed: false,
-              expected: 'r2 first (gcContent=0.6, hasStopCodon=true)',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          return results;
-        })();
-      `;
-      const results = vm.runInContext(harnessScript, context, { timeout: 1500 }) as SandboxTestResult[];
-      return {
-        results,
-        passedCount: results.filter((r) => r.passed).length,
-        totalCount: results.length,
-        executionMs: Date.now() - startedAt,
-      };
-    }
-
-    if (challengeId === 'challenge-campus-queue') {
-      const harnessScript = `
-        (async () => {
-          ${cleanedCode}
-          if (typeof createQueueFetcher !== 'function') {
-            throw new Error('Expected function createQueueFetcher(fetchDesk) to be defined.');
-          }
-          const results = [];
-
-          // Test 1
-          try {
-            const updates = [];
-            const fetcher = createQueueFetcher((deskId) => {
-              if (deskId === 'desk-a') return __delay(45, { waitingCount: 9 });
-              return __delay(10, { waitingCount: 2 });
-            });
-            const p1 = fetcher.selectDesk('desk-a', (u) => updates.push(u));
-            const p2 = fetcher.selectDesk('desk-b', (u) => updates.push(u));
-            await Promise.all([p1, p2]);
-            const last = updates[updates.length - 1];
-            const passed = Boolean(last && last.deskId === 'desk-b' && last.waitingCount === 2);
-            results.push({
-              name: 'Ignores stale out-of-order response',
-              description: 'When desk-a resolves after desk-b, state must retain desk-b count (2).',
-              passed,
-              expected: '{ deskId: "desk-b", waitingCount: 2 }',
-              actual: last ? __fmt(last) : 'no update emitted',
-            });
-          } catch (err) {
-            results.push({
-              name: 'Ignores stale out-of-order response',
-              description: 'When desk-a resolves after desk-b, state must retain desk-b count (2).',
-              passed: false,
-              expected: '{ deskId: "desk-b", waitingCount: 2 }',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          // Test 2
-          try {
-            const updates = [];
-            const fetcher = createQueueFetcher((deskId) => {
-              if (deskId === 'desk-a') return __delay(5, { waitingCount: 5 });
-              return __delay(5, { waitingCount: 3 });
-            });
-            await fetcher.selectDesk('desk-a', (u) => updates.push(u));
-            await fetcher.selectDesk('desk-b', (u) => updates.push(u));
-            const passed =
-              updates.length === 2 &&
-              updates[0].deskId === 'desk-a' &&
-              updates[0].waitingCount === 5 &&
-              updates[1].deskId === 'desk-b' &&
-              updates[1].waitingCount === 3;
-            results.push({
-              name: 'Updates normally for sequential switches',
-              description: 'Sequential desk selections propagate their exact waiting counts.',
-              passed,
-              expected: '2 updates: desk-a (5), desk-b (3)',
-              actual: updates.length + ' update(s): ' + __fmt(updates),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Updates normally for sequential switches',
-              description: 'Sequential desk selections propagate their exact waiting counts.',
-              passed: false,
-              expected: '2 updates: desk-a (5), desk-b (3)',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          // Test 3
-          try {
-            const updates = [];
-            const fetcher = createQueueFetcher((deskId) => {
-              if (deskId === 'desk-a') return __delay(35, { waitingCount: 11 });
-              return __delay(5, { waitingCount: 4 });
-            });
-            const p1 = fetcher.selectDesk('desk-a', (u) => updates.push(u));
-            const p2 = fetcher.selectDesk('desk-b', (u) => updates.push(u));
-            await Promise.all([p1, p2]);
-            const passed = updates.length === 1 && updates[0].deskId === 'desk-b';
-            results.push({
-              name: 'Superseded request resolves silently',
-              description: 'Only the active request invokes onUpdate; superseded promise resolves cleanly.',
-              passed,
-              expected: '1 update for desk-b, zero rejections',
-              actual: updates.length + ' update(s): ' + __fmt(updates),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Superseded request resolves silently',
-              description: 'Only the active request invokes onUpdate; superseded promise resolves cleanly.',
-              passed: false,
-              expected: '1 update for desk-b, zero rejections',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          return results;
-        })();
-      `;
-      const pending = vm.runInContext(harnessScript, context, { timeout: 1500 }) as Promise<SandboxTestResult[]>;
-      const results = await runWithTimeout(
-        pending,
-        1500,
-        'Execution timed out after 1500ms. Check for infinite loops or unresolved promises.'
-      );
-      const passedCount = results.filter((r) => r.passed).length;
-      return {
-        results,
-        passedCount,
-        totalCount: results.length,
-        executionMs: Date.now() - startedAt,
-      };
-    }
-
-    if (challengeId === 'challenge-team-balancer') {
-      const harnessScript = `
-        (() => {
-          ${cleanedCode}
-          if (typeof assignToTeams !== 'function') {
-            throw new Error('Expected function assignToTeams(participants, teamCount) to be defined.');
-          }
-          const sample = [
-            { id: 's1', name: 'Ava', skill: 9 },
-            { id: 's2', name: 'Ben', skill: 8 },
-            { id: 's3', name: 'Chen', skill: 6 },
-            { id: 's4', name: 'Dia', skill: 5 },
-            { id: 's5', name: 'Eli', skill: 2 },
-            { id: 's6', name: 'Fay', skill: 2 },
-          ];
-          const results = [];
-
-          try {
-            const teams = assignToTeams(sample, 2);
-            const sums = Array.isArray(teams)
-              ? teams.map((t) => t.reduce((acc, p) => acc + (p.skill || 0), 0))
-              : [];
-            const delta = sums.length === 2 ? Math.abs(sums[0] - sums[1]) : 999;
-            results.push({
-              name: 'Balances total skill score across teams',
-              description: 'Team skill totals stay within a delta of 1 point across both groups.',
-              passed: delta <= 1,
-              expected: 'skill sum delta <= 1',
-              actual: 'sums=' + __fmt(sums) + ' (delta ' + delta + ')',
-            });
-          } catch (err) {
-            results.push({
-              name: 'Balances total skill score across teams',
-              description: 'Team skill totals stay within a delta of 1 point across both groups.',
-              passed: false,
-              expected: 'skill sum delta <= 1',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const withDup = [...sample, sample[0]];
-            const teams = assignToTeams(withDup, 2);
-            const flatIds = Array.isArray(teams) ? teams.flat().map((p) => p.id) : [];
-            const uniqueCount = new Set(flatIds).size;
-            const passed = flatIds.length === sample.length && uniqueCount === sample.length;
-            results.push({
-              name: 'Preserves unique participant assignment',
-              description: 'Every participant appears exactly once even if input contains a duplicate ID.',
-              passed,
-              expected: '6 assigned, 6 unique IDs',
-              actual: flatIds.length + ' assigned, ' + uniqueCount + ' unique',
-            });
-          } catch (err) {
-            results.push({
-              name: 'Preserves unique participant assignment',
-              description: 'Every participant appears exactly once even if input contains a duplicate ID.',
-              passed: false,
-              expected: '6 assigned, 6 unique IDs',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const teams = assignToTeams([], 3);
-            const passed =
-              Array.isArray(teams) && teams.length === 3 && teams.every((t) => Array.isArray(t) && t.length === 0);
-            results.push({
-              name: 'Handles empty or single-team input',
-              description: 'Returns 3 empty team arrays for empty participant list.',
-              passed,
-              expected: '[[], [], []]',
-              actual: __fmt(teams),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Handles empty or single-team input',
-              description: 'Returns 3 empty team arrays for empty participant list.',
-              passed: false,
-              expected: '[[], [], []]',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          return results;
-        })();
-      `;
-      const results = vm.runInContext(harnessScript, context, { timeout: 1500 }) as SandboxTestResult[];
-      const passedCount = results.filter((r) => r.passed).length;
-      return {
-        results,
-        passedCount,
-        totalCount: results.length,
-        executionMs: Date.now() - startedAt,
-      };
-    }
-
-    if (challengeId === 'challenge-privacy-exporter') {
-      const harnessScript = `
-        (() => {
-          ${cleanedCode}
-          if (typeof exportAnonymousSurvey !== 'function') {
-            throw new Error('Expected function exportAnonymousSurvey(rows) to be defined.');
-          }
-          const rows = [
-            {
-              email: 'maya@campus.edu',
-              uid: 'u-9042',
-              courseCode: 'CS-201',
-              rating: 5,
-              comment: "=cmd|' /C calc'!A0",
-            },
-            {
-              email: 'leo@campus.edu',
-              uid: 'u-1180',
-              courseCode: 'CS-201',
-              rating: 4,
-              comment: '+SUM(A1:A2)',
-            },
-          ];
-          const results = [];
-
-          try {
-            const out = exportAnonymousSurvey(rows);
-            const first = out && out[0] ? out[0] : {};
-            const forbidden = ['studentEmail', 'email', 'internalId', 'uid'];
-            const leaked = forbidden.filter((k) => k in first);
-            results.push({
-              name: 'Removes studentEmail and internalId fields',
-              description: 'Exported records must strip all identifying student fields.',
-              passed: Array.isArray(out) && out.length === 2 && leaked.length === 0,
-              expected: 'zero PII keys present',
-              actual: leaked.length === 0 ? 'clean keys: ' + __fmt(Object.keys(first)) : 'leaked keys: ' + __fmt(leaked),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Removes studentEmail and internalId fields',
-              description: 'Exported records must strip all identifying student fields.',
-              passed: false,
-              expected: 'zero PII keys present',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const out = exportAnonymousSurvey(rows);
-            const c0 = String(out?.[0]?.comment ?? '');
-            const c1 = String(out?.[1]?.comment ?? '');
-            const unsafe0 = /^[=+\\-@]/.test(c0);
-            const unsafe1 = /^[=+\\-@]/.test(c1);
-            results.push({
-              name: 'Sanitizes CSV formula prefixes',
-              description: 'Comments starting with =, +, -, or @ must be safely neutralized.',
-              passed: !unsafe0 && !unsafe1 && c0.length > 0 && c1.length > 0,
-              expected: "escaped prefix (e.g. '=cmd...)",
-              actual: __fmt([c0, c1]),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Sanitizes CSV formula prefixes',
-              description: 'Comments starting with =, +, -, or @ must be safely neutralized.',
-              passed: false,
-              expected: "escaped prefix (e.g. '=cmd...)",
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          try {
-            const out = exportAnonymousSurvey(rows);
-            const first = out?.[0] || {};
-            const passed = first.course === 'CS-201' && first.rating === 5;
-            results.push({
-              name: 'Retains valid ratings and course codes',
-              description: 'Course identifier and numeric rating remain intact for department analytics.',
-              passed,
-              expected: '{ course: "CS-201", rating: 5 }',
-              actual: __fmt({ course: first.course, rating: first.rating }),
-            });
-          } catch (err) {
-            results.push({
-              name: 'Retains valid ratings and course codes',
-              description: 'Course identifier and numeric rating remain intact for department analytics.',
-              passed: false,
-              expected: '{ course: "CS-201", rating: 5 }',
-              actual: 'threw error',
-              error: err && err.message ? err.message : String(err),
-            });
-          }
-
-          return results;
-        })();
-      `;
-      const results = vm.runInContext(harnessScript, context, { timeout: 1500 }) as SandboxTestResult[];
-      const passedCount = results.filter((r) => r.passed).length;
-      return {
-        results,
-        passedCount,
-        totalCount: results.length,
-        executionMs: Date.now() - startedAt,
-      };
-    }
-
-    // Custom reviewer-authored challenges: evaluate each assertionCode inside isolated VM
-    const validCases = testCases.slice(0, 10);
-    if (validCases.length === 0) {
-      return {
-        results: [],
-        passedCount: 0,
-        totalCount: 0,
-        executionMs: Date.now() - startedAt,
-        runtimeError: 'No runnable test cases were provided for this challenge.',
-      };
-    }
-
-    // Compile student code once inside isolated VM context
-    vm.runInContext(cleanedCode, context, { timeout: 1500 });
-    const results: SandboxTestResult[] = [];
-
-    for (const tc of validCases) {
-      const name = String(tc.name || 'Custom Assertion').slice(0, 120);
-      const description = typeof tc.description === 'string' ? tc.description.slice(0, 300) : '';
-      const assertionCode = String(tc.assertionCode || '').trim();
-      if (!assertionCode) {
-        results.push({
-          name,
-          description,
-          passed: false,
-          expected: 'Non-empty assertion',
-          actual: 'empty assertionCode',
-          error: 'Assertion code is empty.',
-        });
-        continue;
-      }
-
-      try {
-        const res = vm.runInContext(
-          `(async () => { ${assertionCode} })()`,
-          context,
-          { timeout: 1500 }
-        ) as Promise<unknown>;
-        await runWithTimeout(
-          Promise.resolve(res),
-          1500,
-          'Assertion timed out after 1500ms.'
-        );
-        results.push({
-          name,
-          description,
-          passed: true,
-          expected: assertionCode,
-          actual: 'Assertion passed',
-        });
-      } catch (err) {
-        results.push({
-          name,
-          description,
-          passed: false,
-          expected: assertionCode,
-          actual: 'Assertion failed',
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-
-    const passedCount = results.filter((r) => r.passed).length;
-    return {
-      results,
-      passedCount,
-      totalCount: results.length,
-      executionMs: Date.now() - startedAt,
-    };
-  } catch (err) {
-    return {
-      results: [],
-      passedCount: 0,
-      totalCount: Math.max(testCases.length, 1),
-      executionMs: Date.now() - startedAt,
-      runtimeError: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    cleanup();
   }
 }
 
@@ -1276,75 +562,7 @@ async function gradeCaseWithGemini(params: {
   };
 }
 
-async function tryLiveTeeEvaluation(payload: {
-  challengeId: string;
-  challengeTitle: string;
-  domain: string;
-  codeHashSha256: string;
-  telemetryHashSha256: string;
-  explanationHashSha256: string;
-  videoHashSha256: string;
-  score: number;
-  scoreBreakdown: { correctness: number; processIntegrity: number; reasoning: number };
-}): Promise<{ attestationQuote: string; enclaveProvider: string } | null> {
-  const apiKey = process.env.TEE_API_KEY?.trim();
-  const endpointUrl = process.env.TEE_ENDPOINT_URL?.trim();
-  if (!apiKey || !endpointUrl) {
-    return null;
-  }
-
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(endpointUrl);
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      return null;
-    }
-  } catch {
-    return null;
-  }
-
-  try {
-    const response = await fetch(parsedUrl.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'confidential-grading-v1',
-        commitment: {
-          challengeId: payload.challengeId,
-          codeHashSha256: payload.codeHashSha256,
-          telemetryHashSha256: payload.telemetryHashSha256,
-          explanationHashSha256: payload.explanationHashSha256,
-          videoHashSha256: payload.videoHashSha256,
-        },
-        rubric: payload.scoreBreakdown,
-        score: payload.score,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (!response.ok) return null;
-    const data = (await response.json()) as Record<string, unknown>;
-    const quote =
-      typeof data.attestationQuote === 'string' && data.attestationQuote.length > 0
-        ? data.attestationQuote.slice(0, 4096)
-        : typeof data.quote === 'string' && data.quote.length > 0
-          ? data.quote.slice(0, 4096)
-          : '';
-    if (!quote) return null;
-
-    const provider =
-      typeof data.enclaveProvider === 'string' && data.enclaveProvider.length > 0
-        ? data.enclaveProvider.slice(0, 120)
-        : 'Intel TDX Confidential Node · Verified Quote';
-
-    return { attestationQuote: quote, enclaveProvider: provider };
-  } catch {
-    return null;
-  }
-}
+// Signing is performed directly with the server's fixed ECDSA P-256 key (SIGNING_PRIVATE_KEY_B64).
 
 const GRADBUDDY_BASE = 'https://plan.gradbuddy.io';
 const GRADBUDDY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1484,20 +702,19 @@ const largeJson = express.json({ limit: '6mb' });
   });
 
   app.get('/api/health', (_req, res) => {
+    const keys = loadSigningKeys();
     res.json({
       status: 'ok',
       service: 'skillcheck',
-      attestationMode:
-        process.env.TEE_API_KEY && process.env.TEE_ENDPOINT_URL
-          ? 'INTEL_TDX_ENCLAVE'
-          : 'LOCAL_CRYPTO_SANDBOX',
+      signingMode: 'SERVER_SIGNED',
+      signingConfigured: Boolean(keys),
       videoApiReady: Boolean(process.env.GEMINI_API_KEY?.trim()),
       reviewerInviteConfigured: Boolean(process.env.REVIEWER_INVITE_CODE?.trim()),
     });
   });
 
   // Server-verified Recruiter / Judge invite gate (zero-IAM Firebase ID token verification)
-  app.post('/api/auth/claim-reviewer', async (req, res) => {
+  app.post('/api/auth/claim-reviewer', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const configuredCode = process.env.REVIEWER_INVITE_CODE?.trim();
     if (!configuredCode) {
       res.status(503).json({
@@ -1507,15 +724,7 @@ const largeJson = express.json({ limit: '6mb' });
       return;
     }
 
-    let verifiedUser: VerifiedFirebaseUser;
-    try {
-      verifiedUser = await verifyFirebaseBearerToken(req.headers.authorization);
-    } catch (err) {
-      res.status(401).json({
-        error: err instanceof Error ? err.message : 'Valid Google Sign-In token required.',
-      });
-      return;
-    }
+    const verifiedUser = req.user!;
 
     const body = req.body as Record<string, unknown> | undefined;
     const submittedCode = typeof body?.inviteCode === 'string' ? body.inviteCode.trim() : '';
@@ -1537,23 +746,13 @@ const largeJson = express.json({ limit: '6mb' });
       expiresAt: pass.expiresAt,
       customClaimsApplied: verifiedUser.role === 'reviewer',
       claimsNote:
-        verifiedUser.role === 'reviewer'
-          ? 'Firebase Auth reviewer custom claim is active on your account.'
-          : 'Invite code verified on server and active for this session. Note: persistent Firebase Auth custom claims (setCustomUserClaims) require upgrading from the Google-hosted Starter Tier to a user-owned GCP project with roles/firebaseauth.admin.',
+        'Invite code verified on server and active for this session. Firestore queue reads and verdict writes require a reviewer entry in the reviewers collection.',
     });
   });
 
   // AI Custom Role Generator (Recruiter/Judge only)
-  app.post('/api/curricula/generate', async (req, res) => {
-    let verifiedUser: VerifiedFirebaseUser;
-    try {
-      verifiedUser = await verifyFirebaseBearerToken(req.headers.authorization);
-    } catch (err) {
-      res.status(401).json({
-        error: err instanceof Error ? err.message : 'Authentication required.',
-      });
-      return;
-    }
+  app.post('/api/curricula/generate', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    const verifiedUser = req.user!;
 
     const reviewerPassHeader =
       typeof req.headers['x-reviewer-pass'] === 'string' ? req.headers['x-reviewer-pass'].trim() : '';
@@ -1830,8 +1029,8 @@ const largeJson = express.json({ limit: '6mb' });
     };
   }
 
-  // Layer 3 — Defense Proof: generate 1 targeted follow-up curveball question
-  app.post('/api/workspace/curveball', async (req, res) => {
+  // Layer 3 — Defense Proof: generate 1 targeted follow-up curveball question (auth required)
+  app.post('/api/workspace/curveball', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
     const body = req.body as Record<string, unknown> | undefined;
     const challengeTitle = typeof body?.challengeTitle === 'string' ? body.challengeTitle.trim().slice(0, 160) : '';
     const domain = typeof body?.domain === 'string' ? body.domain.trim().slice(0, 80) : '';
@@ -1951,40 +1150,8 @@ const largeJson = express.json({ limit: '6mb' });
     }
   });
 
-  app.post('/api/workspace/run-tests', async (req, res) => {
-    const body = req.body as Record<string, unknown> | undefined;
-    const challengeId =
-      typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
-    const code = typeof body?.code === 'string' ? body.code : '';
-    const rawTestCases = Array.isArray(body?.testCases) ? body.testCases : [];
-
-    if (!challengeId || challengeId.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(challengeId)) {
-      res.status(400).json({ error: 'A valid challengeId is required.' });
-      return;
-    }
-    if (!code || code.length > 20000) {
-      res.status(400).json({ error: 'Code must be a non-empty string up to 20,000 characters.' });
-      return;
-    }
-
-    const sanitizedCases: CustomTestCaseInput[] = rawTestCases.slice(0, 10).map((item) => {
-      const o = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-      return {
-        name: typeof o.name === 'string' ? o.name.slice(0, 120) : 'Assertion',
-        description: typeof o.description === 'string' ? o.description.slice(0, 300) : '',
-        assertionCode: typeof o.assertionCode === 'string' ? o.assertionCode.slice(0, 2000) : '',
-      };
-    });
-
-    try {
-      const outcome = await runChallengeInNodeVm(challengeId, code, sanitizedCases);
-      res.json(outcome);
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unexpected sandbox execution error.',
-      });
-    }
-  });
+  // Server-side code execution (POST /api/workspace/run-tests) was removed for security.
+  // Automated tests now execute client-side inside a browser Web Worker and are labeled Self-run (unverified).
 
   app.get('/api/gradbuddy/health', async (_req, res) => {
     const cacheKey = 'gb:health';
@@ -2094,7 +1261,21 @@ const largeJson = express.json({ limit: '6mb' });
     });
   });
 
-  app.post('/api/tee/evaluate', async (req, res) => {
+  app.post('/api/tee/evaluate', requireFirebaseAuth, async (req: AuthenticatedRequest, res) => {
+    // Fail closed if the server's fixed ECDSA P-256 signing key is not configured
+    const signingKeys = loadSigningKeys();
+    if (!signingKeys) {
+      res.status(503).json({
+        error:
+          signingKeyError ||
+          'SIGNING_PRIVATE_KEY_B64 is not configured on the server. Receipt signing is disabled.',
+      });
+      return;
+    }
+
+    // Never trust uid from req.body — strictly use the verified Firebase ID token UID
+    const uid = req.user!.uid;
+
     const body = req.body as Record<string, unknown> | undefined;
     const challengeId =
       typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -2110,10 +1291,6 @@ const largeJson = express.json({ limit: '6mb' });
       typeof body?.studentName === 'string' && body.studentName.trim().length > 0
         ? body.studentName.trim().slice(0, 120)
         : 'Verified Student';
-    const uid =
-      typeof body?.uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.uid.trim())
-        ? body.uid.trim()
-        : '';
     const finalCode = typeof body?.finalCode === 'string' ? body.finalCode : '';
     const explanationText =
       typeof body?.explanationText === 'string' ? body.explanationText : '';
@@ -2293,20 +1470,10 @@ const largeJson = express.json({ limit: '6mb' });
       }
     }
 
-    const liveTee = await tryLiveTeeEvaluation({
-      challengeId,
-      challengeTitle,
-      domain,
-      codeHashSha256,
-      telemetryHashSha256,
-      explanationHashSha256,
-      videoHashSha256,
-      score: rubric.totalScore,
-      scoreBreakdown: rubric.breakdown,
-    });
-
-    const attestationMode = liveTee ? 'INTEL_TDX_ENCLAVE' : 'LOCAL_CRYPTO_SANDBOX';
-    const enclaveProvider = liveTee ? liveTee.enclaveProvider : SANDBOX_PROVIDER_LABEL;
+    const attestationMode = 'SERVER_SIGNED' as const;
+    const enclaveProvider = SIGNER_PROVIDER_LABEL;
+    const testExecutionMode =
+      checkType === 'case_and_video' ? ('RUBRIC_GRADED' as const) : ('SELF_RUN_UNVERIFIED' as const);
     const serialNumber = generateSerialNumber();
     const issuedAt = new Date().toISOString();
 
@@ -2317,9 +1484,10 @@ const largeJson = express.json({ limit: '6mb' });
       challengeTitle,
       domain,
       checkType,
+      testExecutionMode,
       score: rubric.totalScore,
       scoreBreakdown: rubric.breakdown,
-      attestationMode: attestationMode as 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX',
+      attestationMode,
       enclaveProvider,
       codeHashSha256,
       telemetryHashSha256,
@@ -2331,10 +1499,8 @@ const largeJson = express.json({ limit: '6mb' });
     };
 
     const canonicalPayload = buildCanonicalReceiptPayload(core);
-    const signatureHex = signCanonicalPayload(canonicalPayload);
-    const attestationQuote = liveTee
-      ? liveTee.attestationQuote
-      : `SANDBOX-ECDSA-P256-QUOTE:${sha256Hex(canonicalPayload).slice(0, 48)}`;
+    const signatureHex = signCanonicalPayload(canonicalPayload, signingKeys.privateKey);
+    const attestationQuote = `SERVER-SIGNED-ECDSA-P256:${sha256Hex(canonicalPayload).slice(0, 48)}`;
 
     const receipt = {
       ...core,
@@ -2347,7 +1513,7 @@ const largeJson = express.json({ limit: '6mb' });
       videoAlignmentScore: videoEvaluation.alignmentScore,
       attestationQuote,
       signatureHex,
-      publicKeyPem: sandboxPublicKeyPem,
+      publicKeyPem: signingKeys.publicKeyPem,
       processMilestones,
       pasteEvents,
     };

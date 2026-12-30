@@ -100,6 +100,48 @@ export async function updateUserDomain(uid: string, selectedDomain: SkillDomain)
   }
 }
 
+export async function checkIsReviewerInFirestore(uid: string): Promise<boolean> {
+  if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) return false;
+  try {
+    const snap = await getDoc(doc(db, 'reviewers', uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+function receiptStorageKey(uid: string): string {
+  return `skillcheck:receiptIds:${uid}`;
+}
+
+export function rememberUserReceiptId(uid: string, receiptId: string): void {
+  if (typeof window === 'undefined' || !uid || !receiptId) return;
+  try {
+    const key = receiptStorageKey(uid);
+    const raw = window.localStorage.getItem(key);
+    const list: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+    const next = [receiptId, ...list.filter((item) => item !== receiptId)].slice(0, 50);
+    window.localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or privacy-mode failures.
+  }
+}
+
+function readRememberedReceiptIds(uid: string): string[] {
+  if (typeof window === 'undefined' || !uid) return [];
+  try {
+    const raw = window.localStorage.getItem(receiptStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is string => typeof item === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(item)
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchCurricula(): Promise<Curriculum[]> {
   const path = 'curricula';
   try {
@@ -279,34 +321,24 @@ export async function fetchReceiptById(receiptId: string): Promise<SkillReceipt 
   }
 }
 
-export async function fetchRecentReceipts(maxCount = 10): Promise<SkillReceipt[]> {
-  const path = 'receipts';
-  try {
-    const snap = await getDocs(query(collection(db, path), limit(maxCount)));
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<SkillReceipt, 'id'>),
-    }));
-  } catch (error) {
-    if (isOfflineFirestoreError(error)) return [];
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+export async function fetchRecentReceipts(_maxCount = 10): Promise<SkillReceipt[]> {
+  // Public listing of receipts is disabled in Firestore rules to prevent enumeration/scraping.
+  return [];
 }
 
 export async function fetchUserReceipts(uid: string): Promise<SkillReceipt[]> {
-  const path = 'receipts';
-  try {
-    const snap = await getDocs(
-      query(collection(db, path), where('uid', '==', uid), limit(50))
-    );
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<SkillReceipt, 'id'>),
-    }));
-  } catch (error) {
-    if (isOfflineFirestoreError(error)) return [];
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const savedIds = readRememberedReceiptIds(uid);
+  if (savedIds.length === 0) return [];
+  const results = await Promise.all(
+    savedIds.slice(0, 25).map(async (rid) => {
+      try {
+        return await fetchReceiptById(rid);
+      } catch {
+        return null;
+      }
+    })
+  );
+  return results.filter((rec): rec is SkillReceipt => Boolean(rec && rec.uid === uid));
 }
 
 export async function createSubmission(
@@ -338,8 +370,10 @@ export async function createReceipt(receipt: Omit<SkillReceipt, 'id'>): Promise<
   if (!cleanReceipt.curveballQuestion) delete cleanReceipt.curveballQuestion;
   if (!cleanReceipt.curveballHashSha256) delete cleanReceipt.curveballHashSha256;
   if (!cleanReceipt.rubricSummary) delete cleanReceipt.rubricSummary;
+  if (!cleanReceipt.testExecutionMode) delete cleanReceipt.testExecutionMode;
   try {
     await setDoc(doc(db, 'receipts', receiptId), cleanReceipt);
+    rememberUserReceiptId(receipt.uid, receiptId);
     return receiptId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -354,7 +388,7 @@ export async function createApplication(params: {
   opportunityTitle: string;
   receiptId: string;
   receiptScore: number;
-  receiptAttestationMode: 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
+  receiptAttestationMode: 'SERVER_SIGNED' | 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
   videoEvidenceId: string;
   explanationText: string;
   applicantNote: string;

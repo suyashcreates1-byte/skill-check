@@ -44,13 +44,13 @@ export function VerifiedTranscriptCard({
           </div>
         </div>
 
-        {/* High-contrast ECDSA P-256 Verified Seal */}
+        {/* High-contrast ECDSA P-256 Signature Seal */}
         <div
           className="crypto-seal inline-flex items-center gap-1.5 bg-[#C6FF4D]/12 text-[#C6FF4D] px-2.5 py-1 rounded-[6px] font-mono text-[10.5px] font-semibold tracking-[0.06em] uppercase select-none shrink-0"
-          aria-label="Cryptographically verified seal"
+          aria-label="ECDSA P-256 signed receipt badge"
         >
           <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Verified</span>
+          <span>Signed</span>
         </div>
       </div>
 
@@ -71,7 +71,8 @@ export function VerifiedTranscriptCard({
           {receipt.challengeTitle}
         </p>
         <p className="text-[12px] text-[#A4A8B0] mt-1.5">
-          {receipt.domain} · {receipt.attestationMode === 'INTEL_TDX_ENCLAVE' ? 'Intel TDX Enclave' : 'ECDSA P-256 Attestation'}
+          {receipt.domain} · ECDSA P-256 Server Signature
+          {receipt.testExecutionMode === 'SELF_RUN_UNVERIFIED' ? ' · Self-run (unverified)' : ''}
         </p>
       </div>
 

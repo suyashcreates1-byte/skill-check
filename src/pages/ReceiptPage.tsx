@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Check, Copy, Download, Printer, ShieldCheck } from 'lucide-react';
+import { Check, Copy, Download, Printer, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { verifyReceiptWithWebCrypto } from '../../shared/receiptCrypto';
 import { BrandLogo } from '../components/BrandLogo';
+import { getPinnedPublicKeyPem } from '../lib/signingKey';
 import { fetchReceiptById } from '../services/firestoreService';
 import type { SkillReceipt, TelemetryMilestone } from '../types/skillcheck';
 
@@ -40,6 +42,8 @@ export function ReceiptPage() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const [signatureVerified, setSignatureVerified] = useState<boolean | null>(null);
+  const [signatureNote, setSignatureNote] = useState<string>('');
 
   useEffect(() => {
     let active = true;
@@ -59,8 +63,15 @@ export function ReceiptPage() {
         if (found) {
           setReceipt(found);
           setStepIndex(Math.max(0, (found.processMilestones?.length || 1) - 1));
+          const check = await verifyReceiptWithWebCrypto(found, getPinnedPublicKeyPem());
+          if (active) {
+            setSignatureVerified(check.overallValid);
+            setSignatureNote(check.signatureDetail);
+          }
         } else {
           setReceipt(null);
+          setSignatureVerified(null);
+          setSignatureNote('');
           setError(`No skill credential found in Cloud Firestore matching "${targetId}".`);
         }
       } catch (err) {
@@ -149,7 +160,9 @@ export function ReceiptPage() {
     );
   }
 
-  const isLiveEnclave = receipt.attestationMode === 'INTEL_TDX_ENCLAVE';
+  const isSelfRunCode =
+    receipt.testExecutionMode === 'SELF_RUN_UNVERIFIED' ||
+    receipt.checkType === 'code_and_video';
   const correctnessPct = Math.min(100, Math.round((receipt.scoreBreakdown.correctness / 50) * 100));
   const integrityPct = Math.min(100, Math.round((receipt.scoreBreakdown.processIntegrity / 25) * 100));
   const reasoningPct = Math.min(100, Math.round((receipt.scoreBreakdown.reasoning / 25) * 100));
@@ -222,14 +235,35 @@ export function ReceiptPage() {
             </p>
           </div>
 
-          <div className="crypto-seal inline-flex items-center gap-2.5 px-4 py-2.5 rounded-[8px] bg-[#C6FF4D]/12 text-[#C6FF4D] shrink-0 self-start">
-            <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+          <div
+            className={`crypto-seal inline-flex items-center gap-2.5 px-4 py-2.5 rounded-[8px] shrink-0 self-start ${
+              signatureVerified
+                ? 'bg-[#C6FF4D]/12 text-[#C6FF4D]'
+                : 'bg-amber-500/12 text-amber-200 border border-amber-400/35'
+            }`}
+            title={signatureNote || 'Checking pinned public key signature'}
+          >
+            {signatureVerified ? (
+              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+            ) : (
+              <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+            )}
             <div className="font-mono leading-tight">
               <div className="text-[11px] font-semibold uppercase tracking-[0.08em]">
-                ECDSA P-256 Seal
+                {signatureVerified === null
+                  ? 'Checking Signature…'
+                  : signatureVerified
+                    ? 'ECDSA P-256 Verified'
+                    : 'Unverified Signature'}
               </div>
-              <div className="text-[10px] text-[#C6FF4D]/80 mt-0.5">
-                {isLiveEnclave ? 'Intel TDX Enclave' : 'Verified Signature'}
+              <div
+                className={`text-[10px] mt-0.5 ${
+                  signatureVerified ? 'text-[#C6FF4D]/80' : 'text-amber-200/80'
+                }`}
+              >
+                {signatureVerified
+                  ? 'Pinned Public Key Verification'
+                  : 'Signed Assessment Receipt'}
               </div>
             </div>
           </div>
@@ -247,10 +281,13 @@ export function ReceiptPage() {
             <div>
               <p className="text-[11px] text-[#A4A8B0]">Track &amp; Verification Mode</p>
               <p className="text-[14px] font-medium text-[#F5F5F5] mt-1.5">
-                {receipt.domain} · {receipt.checkType === 'case_and_video' ? 'Case Brief' : 'Code Execution'}
+                {receipt.domain} ·{' '}
+                {receipt.checkType === 'case_and_video'
+                  ? 'Case Brief (Rubric Graded)'
+                  : 'Browser-Run Tests (Self-run, unverified)'}
               </p>
               <p className="font-mono text-[11px] text-[#A4A8B0] mt-0.5">
-                {isLiveEnclave ? 'Live Intel TDX' : 'ECDSA P-256 Attestation'}
+                Server-Signed Integrity Check
               </p>
             </div>
             <div className="sm:col-span-2">
@@ -276,7 +313,10 @@ export function ReceiptPage() {
           <div className="space-y-4">
             {[
               {
-                label: receipt.checkType === 'case_and_video' ? 'Rubric Output Quality' : 'Code Correctness',
+                label:
+                  receipt.checkType === 'case_and_video'
+                    ? 'Rubric Output Quality'
+                    : 'Code Correctness (Self-run, unverified)',
                 value: receipt.scoreBreakdown.correctness,
                 max: 50,
                 pct: correctnessPct,
@@ -385,7 +425,10 @@ export function ReceiptPage() {
               ...(receipt.checkType
                 ? [{ label: 'checkType', value: receipt.checkType }]
                 : []),
-              { label: 'enclaveProvider', value: receipt.enclaveProvider },
+              ...(isSelfRunCode
+                ? [{ label: 'testExecutionMode', value: 'Self-run (unverified)' }]
+                : []),
+              { label: 'Signing Key', value: receipt.enclaveProvider },
               { label: 'signatureHex (IEEE P1363)', value: truncateMiddle(receipt.signatureHex, 26, 20) },
             ].map((row) => (
               <div

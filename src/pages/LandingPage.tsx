@@ -9,8 +9,8 @@ const LEDGER_ROWS = [
     index: '01',
     title: 'Output & Process Proof',
     summary:
-      'Complete real work across four tracks — isolated JavaScript execution for Technology and Biology, or structured rubric-graded briefs for Commerce and Arts — while edit cadence and test milestones record authentic execution',
-    meta: 'Node VM · Rubric Grading',
+      'Complete real work across four tracks — browser-run JavaScript tests (self-run, unverified) for Technology and Biology, or structured rubric-graded briefs for Commerce and Arts — while edit cadence and test milestones record your workflow',
+    meta: 'Browser Tests · Rubric Grading',
   },
   {
     index: '02',

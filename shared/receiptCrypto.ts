@@ -12,7 +12,7 @@ export interface CanonicalReceiptCore {
   domain: string;
   score: number;
   scoreBreakdown: CanonicalScoreBreakdown;
-  attestationMode: 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
+  attestationMode: 'SERVER_SIGNED' | 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
   enclaveProvider: string;
   codeHashSha256: string;
   telemetryHashSha256: string;
@@ -21,6 +21,7 @@ export interface CanonicalReceiptCore {
   videoEvidenceId?: string;
   curveballHashSha256?: string;
   checkType?: 'code_and_video' | 'case_and_video';
+  testExecutionMode?: 'SELF_RUN_UNVERIFIED' | 'RUBRIC_GRADED';
   issuedAt: string;
 }
 
@@ -72,6 +73,12 @@ export function buildCanonicalReceiptPayload(core: CanonicalReceiptCore): string
   }
   if (core.checkType === 'code_and_video' || core.checkType === 'case_and_video') {
     payload.checkType = core.checkType;
+  }
+  if (
+    core.testExecutionMode === 'SELF_RUN_UNVERIFIED' ||
+    core.testExecutionMode === 'RUBRIC_GRADED'
+  ) {
+    payload.testExecutionMode = core.testExecutionMode;
   }
 
   payload.issuedAt = core.issuedAt;
@@ -143,9 +150,6 @@ export function validateReceiptStructure(
   if (!input.signatureHex || !/^[a-f0-9]+$/i.test(input.signatureHex)) {
     missing.push('signatureHex');
   }
-  if (!input.publicKeyPem || !input.publicKeyPem.includes('BEGIN PUBLIC KEY')) {
-    missing.push('publicKeyPem');
-  }
 
   if (missing.length > 0) {
     return {
@@ -168,7 +172,8 @@ export async function verifyReceiptWithWebCrypto(
     attestationQuote?: string;
     signatureHex?: string;
     publicKeyPem?: string;
-  }
+  },
+  pinnedPublicKeyPem?: string | null
 ): Promise<ReceiptVerificationSteps> {
   const structure = validateReceiptStructure(input);
   if (!structure.valid) {
@@ -207,6 +212,7 @@ export async function verifyReceiptWithWebCrypto(
       videoEvidenceId: input.videoEvidenceId,
       curveballHashSha256: input.curveballHashSha256,
       checkType: input.checkType,
+      testExecutionMode: input.testExecutionMode,
       issuedAt: input.issuedAt!,
     });
   } catch (err) {
@@ -222,8 +228,24 @@ export async function verifyReceiptWithWebCrypto(
     };
   }
 
+  // Strictly verify against the pinned public key — never trust publicKeyPem inside the receipt JSON.
+  const trustedPem = typeof pinnedPublicKeyPem === 'string' ? pinnedPublicKeyPem.trim() : '';
+  if (!trustedPem || !trustedPem.includes('BEGIN PUBLIC KEY')) {
+    return {
+      structureValid: true,
+      structureDetail: structure.detail,
+      canonicalReconstructed: true,
+      canonicalPayload,
+      signatureValid: false,
+      signatureDetail:
+        'Pinned verification public key (VITE_SIGNING_PUBLIC_KEY_B64) is not configured. Signatures cannot be verified against an embedded key.',
+      attestationMode: input.attestationMode || 'UNKNOWN',
+      overallValid: false,
+    };
+  }
+
   try {
-    const derKey = pemSpkiToDer(input.publicKeyPem!);
+    const derKey = pemSpkiToDer(trustedPem);
     const cryptoKey = await globalThis.crypto.subtle.importKey(
       'spki',
       derKey,
@@ -249,8 +271,8 @@ export async function verifyReceiptWithWebCrypto(
       canonicalPayload,
       signatureValid,
       signatureDetail: signatureValid
-        ? 'ECDSA P-256 (SHA-256, IEEE P1363) signature matches the canonical payload byte-for-byte.'
-        : 'Signature mismatch: payload bytes were altered after signing or public key does not match.',
+        ? 'ECDSA P-256 (SHA-256, IEEE P1363) signature matches the pinned server public key byte-for-byte.'
+        : 'Signature mismatch: payload was altered after signing or was not signed by the pinned server key.',
       attestationMode: input.attestationMode!,
       overallValid: signatureValid,
     };

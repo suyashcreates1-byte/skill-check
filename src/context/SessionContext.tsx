@@ -11,11 +11,13 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { FLAGSHIP_CURRICULA, FLAGSHIP_OPPORTUNITIES } from '../data/flagshipCurricula';
 import { auth, googleProvider, testConnection } from '../lib/firebase';
 import {
+  checkIsReviewerInFirestore,
   fetchChallenges,
   fetchCurricula,
   fetchOpportunities,
   fetchRecentReceipts,
   fetchUserReceipts,
+  rememberUserReceiptId,
   updateUserDomain,
   upsertUserProfile,
 } from '../services/firestoreService';
@@ -43,6 +45,7 @@ interface SessionContextValue {
   domainOnboardingNeeded: boolean;
   domainUpdating: boolean;
   tokenClaimRole: 'student' | 'reviewer';
+  isFirestoreReviewer: boolean;
   reviewerPass: string | null;
   reviewerClaimsNote: string | null;
   isReviewerVerified: boolean;
@@ -104,8 +107,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [guestDomain, setGuestDomain] = useState<SkillDomain>('Technology');
   const [domainUpdating, setDomainUpdating] = useState(false);
 
-  // Authoritative custom claim from Firebase Auth ID token + in-memory server-verified reviewer pass
+  // Authoritative reviewer membership via Firestore reviewers/{uid} + in-memory server-verified invite pass
   const [tokenClaimRole, setTokenClaimRole] = useState<'student' | 'reviewer'>('student');
+  const [isFirestoreReviewer, setIsFirestoreReviewer] = useState(false);
   const [reviewerPass, setReviewerPass] = useState<string | null>(null);
   const [reviewerClaimsNote, setReviewerClaimsNote] = useState<string | null>(null);
 
@@ -187,6 +191,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setProfileLoaded(false);
         setUserReceipts([]);
         setTokenClaimRole('student');
+        setIsFirestoreReviewer(false);
         setReviewerPass(null);
         setReviewerClaimsNote(null);
         return;
@@ -195,12 +200,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setAuthError(null);
       setProfileLoaded(false);
       try {
-        const [syncedProfile, tokenResult] = await Promise.all([
+        const [syncedProfile, tokenResult, reviewerDocExists] = await Promise.all([
           upsertUserProfile(currentUser),
           currentUser.getIdTokenResult(),
+          checkIsReviewerInFirestore(currentUser.uid),
         ]);
         setProfile(syncedProfile);
         setTokenClaimRole(tokenResult.claims.role === 'reviewer' ? 'reviewer' : 'student');
+        setIsFirestoreReviewer(reviewerDocExists);
       } catch (err) {
         console.error('Could not sync user profile:', err);
         setAuthError(
@@ -239,6 +246,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setReviewerPass(null);
       setReviewerClaimsNote(null);
       setTokenClaimRole('student');
+      setIsFirestoreReviewer(false);
       await signOut(auth);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to sign out cleanly.');
@@ -323,6 +331,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addCreatedReceipt = useCallback((receipt: SkillReceipt) => {
+    rememberUserReceiptId(receipt.uid, receipt.serialNumber);
     setUserReceipts((prev) =>
       prev.some((r) => r.serialNumber === receipt.serialNumber) ? prev : [receipt, ...prev]
     );
@@ -368,7 +377,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [effectiveOpportunities, selectedDomain]
   );
 
-  const isReviewerVerified = tokenClaimRole === 'reviewer' || Boolean(reviewerPass);
+  const isReviewerVerified =
+    isFirestoreReviewer || tokenClaimRole === 'reviewer' || Boolean(reviewerPass);
 
   const receiptChallengeTitles = useMemo<string[]>(() => {
     return Array.from(new Set(userReceipts.map((r) => r.challengeTitle)));
@@ -386,6 +396,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       domainOnboardingNeeded,
       domainUpdating,
       tokenClaimRole,
+      isFirestoreReviewer,
       reviewerPass,
       reviewerClaimsNote,
       isReviewerVerified,
@@ -421,6 +432,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       domainOnboardingNeeded,
       domainUpdating,
       tokenClaimRole,
+      isFirestoreReviewer,
       reviewerPass,
       reviewerClaimsNote,
       isReviewerVerified,

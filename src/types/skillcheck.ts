@@ -6,7 +6,8 @@ export type UserRole = 'student' | 'reviewer';
 export type StoredUserRole = UserRole | 'club_lead';
 export type UserDivision = 'high_school' | 'college_plus';
 export type ChallengeDifficulty = 'Foundational' | 'Intermediate' | 'Advanced';
-export type AttestationMode = 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
+export type AttestationMode = 'SERVER_SIGNED' | 'INTEL_TDX_ENCLAVE' | 'LOCAL_CRYPTO_SANDBOX';
+export type TestExecutionMode = 'SELF_RUN_UNVERIFIED' | 'RUBRIC_GRADED';
 export type SubmissionStatus = 'draft' | 'evaluated' | 'attested';
 export type ApplicationStatus =
   | 'pending_human_review'
@@ -98,6 +99,7 @@ export interface ChallengeTestSummary {
   executionMs?: number;
   results: TestCaseResult[];
   runtimeError?: string;
+  selfRunUnverified?: boolean;
 }
 
 export interface RoadmapMilestone {
@@ -187,6 +189,7 @@ export interface SkillReceipt {
   challengeTitle: string;
   domain: string;
   checkType?: CheckType;
+  testExecutionMode?: TestExecutionMode;
   score: number;
   scoreBreakdown: ScoreBreakdown;
   attestationMode: AttestationMode;
@@ -275,7 +278,6 @@ export interface TeeEvaluateRequest {
   domain: string;
   checkType?: CheckType;
   studentName: string;
-  uid: string;
   finalCode: string;
   explanationText: string;
   taskBrief?: string;
